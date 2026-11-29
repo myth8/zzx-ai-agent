@@ -4,8 +4,8 @@
       <div class="model-info">
         <span class="model-indicator"><i></i></span>
         <span>
-          <b>{{ aiType === 'love' ? 'Love Advisor' : 'ZZX Super Agent' }}</b>
-          <small>{{ aiType === 'love' ? '情感洞察模型' : '推理与工具调用模型' }}</small>
+          <b>{{ aiType === 'love' ? 'Love Advisor' : 'ZZX · ' + (engineLabel || 'Super Agent') }}</b>
+          <small>{{ aiType === 'love' ? '情感洞察模型' : '多步推理 · 工具调用 · 代码执行' }}</small>
         </span>
       </div>
       <div class="connection-badge" :class="connectionStatus">
@@ -14,15 +14,19 @@
     </div>
 
     <div class="chat-messages" ref="messagesContainer">
-      <div v-if="messages.length === 0" class="message-skeleton">
+      <div v-if="loading && messages.length === 0" class="message-skeleton">
         <span></span><span></span><span></span>
+      </div>
+      <div v-else-if="messages.length === 0" class="empty-chat">
+        <span class="empty-chat-mark">Z</span>
+        <p>还没有消息，输入一句话开始对话。</p>
       </div>
       <div v-for="(msg, index) in messages" :key="index" class="message-wrapper">
         <div v-if="!msg.isUser" class="message ai-message" :class="[msg.type]">
           <div class="avatar ai-avatar"><AiAvatarFallback :type="aiType" /></div>
           <div class="message-stack">
             <span v-if="msg.type && aiType !== 'love'" class="message-label">
-              {{ msg.type === 'ai-think' ? 'THINKING' : msg.type === 'ai-step' ? 'ACTION' : msg.type === 'ai-final' ? 'ANSWER' : 'AGENT' }}
+              {{ msg.type === 'ai-think' ? '思考' : msg.type === 'ai-code' ? 'Python 动作' : msg.type === 'ai-step' ? '行动' : msg.type === 'ai-observe' ? '观察' : msg.type === 'ai-final' ? '回答' : '智能体' }}
             </span>
             <div class="message-bubble">
               <div class="message-content">
@@ -78,7 +82,9 @@ import MarkdownRenderer from './MarkdownRenderer.vue'
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   connectionStatus: { type: String, default: 'disconnected' },
-  aiType: { type: String, default: 'default' }
+  aiType: { type: String, default: 'default' },
+  engineLabel: { type: String, default: '' },
+  loading: { type: Boolean, default: false }
 })
 const emit = defineEmits(['send-message'])
 const inputMessage = ref('')
@@ -129,6 +135,12 @@ onMounted(scrollToBottom)
 .ai-think .message-label { color: var(--violet); }
 .ai-step .message-bubble { background: rgba(52,211,153,.055); border-color: rgba(52,211,153,.15); }
 .ai-step .message-label { color: var(--success); }
+.ai-code .message-bubble { background: rgba(2,6,16,.72); border-color: rgba(103,232,249,.18); }
+.ai-code .message-label { color: var(--primary); }
+.ai-code .message-content { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; }
+.ai-observe .message-bubble { background: rgba(148,163,184,.045); border-color: rgba(148,163,184,.13); }
+.ai-observe .message-label { color: #8b9ab3; }
+.ai-observe .message-content { color: #9ba9bf; font-size: 12.5px; }
 .ai-final .message-bubble { border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .message-content { font-size: 14px; line-height: 1.75; }
 .message-time { margin-top: 7px; color: #65728a; font-size: 9px; text-align: right; }
@@ -144,6 +156,9 @@ onMounted(scrollToBottom)
 .send-button { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 13px; color: #07101b; background: var(--accent); border: 0; border-radius: 10px; font-size: 12px; font-weight: 800; transition: .2s; }
 .send-button svg { width: 14px; }.send-button:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
 .send-button:disabled, .input-box:disabled { opacity: .4; cursor: not-allowed; }
+.empty-chat { min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #66738b; text-align: center; }
+.empty-chat-mark { width: 46px; height: 46px; display: grid; place-items: center; color: #07101b; background: var(--accent); border-radius: 13px; font: 800 18px 'Manrope', sans-serif; box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent); }
+.empty-chat p { font-size: 12px; }
 .message-skeleton { display: flex; flex-direction: column; gap: 9px; padding: 24px; }
 .message-skeleton span { width: 42%; height: 10px; border-radius: 99px; background: linear-gradient(90deg, #121b2e, #1a263d, #121b2e); background-size: 200%; animation: shimmer 1.5s infinite; }.message-skeleton span:nth-child(2) { width: 58%; }.message-skeleton span:nth-child(3) { width: 34%; }
 @keyframes blink { 50% { opacity: .2; } } @keyframes pulse { to { opacity: .35; } } @keyframes shimmer { to { background-position: -200%; } }
