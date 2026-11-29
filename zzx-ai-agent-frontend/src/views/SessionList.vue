@@ -1,21 +1,21 @@
 <template>
-  <main class="session-page" :class="themeClass">
+  <main class="session-page" :class="themeClass" :style="pageStyle">
     <div class="page-glow"></div>
     <header class="session-nav">
       <button class="back-btn" @click="goHome">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
         <span>工作台</span>
       </button>
-      <div class="mini-brand"><span class="mini-mark">{{ isLoveMaster ? '♥' : 'Z' }}</span><span>{{ isLoveMaster ? 'Love Advisor' : 'Super Agent' }}</span></div>
+      <div class="mini-brand"><span class="mini-mark">{{ isLoveMaster ? '♥' : 'Z' }}</span><span>{{ isLoveMaster ? 'Love Advisor' : engine.label }}</span></div>
       <span class="agent-online"><i></i>ONLINE</span>
     </header>
 
     <section class="session-shell">
       <div class="session-hero">
         <div>
-          <span class="eyebrow">{{ isLoveMaster ? 'EMOTIONAL INTELLIGENCE' : 'AUTONOMOUS REASONING' }}</span>
-          <h1>{{ isLoveMaster ? '继续聊聊近况' : '继续推进任务' }}</h1>
-          <p>{{ isLoveMaster ? '每段对话都值得被认真记住。' : '从历史上下文接续，让思考和执行不中断。' }}</p>
+          <span class="eyebrow">{{ isLoveMaster ? 'EMOTIONAL INTELLIGENCE' : engine.eyebrow }}</span>
+          <h1>{{ isLoveMaster ? '继续聊聊近况' : heroHeadline }}</h1>
+          <p>{{ isLoveMaster ? '每段对话都值得被认真记住。' : engine.description }}</p>
         </div>
         <button class="new-btn" @click="handleNewSession">
           <span class="plus">+</span>
@@ -23,8 +23,13 @@
         </button>
       </div>
 
+      <div v-if="!isLoveMaster" class="engine-switch-row">
+        <EngineTabs :active="engine.key" />
+        <span>切换引擎会进入对应引擎的独立会话空间</span>
+      </div>
+
       <div class="list-meta">
-        <span>最近对话</span>
+        <span>{{ isLoveMaster ? '最近对话' : engine.shortLabel + ' 最近对话' }}</span>
         <span>{{ loading ? '同步中…' : sessions.length + ' 个会话' }}</span>
       </div>
 
@@ -65,10 +70,12 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useHead } from '@vueuse/head'
 import { listSessions, createSession, deleteSession, renameSession } from '../api'
+import EngineTabs from '../components/EngineTabs.vue'
+import { ENGINES, resolveEngine } from '../config/engines'
 
 const router = useRouter()
 const route = useRoute()
@@ -79,9 +86,20 @@ const editValue = ref('')
 const renameInput = ref(null)
 
 const isLoveMaster = computed(() => route.path.startsWith('/love-master'))
-const chatType = computed(() => isLoveMaster.value ? 'chain' : 'agent')
-const pageTitle = computed(() => isLoveMaster.value ? 'AI恋爱大师 - 对话记录' : 'AI超级智能体 - 对话记录')
-const themeClass = computed(() => isLoveMaster.value ? 'theme-love' : 'theme-agent')
+const engine = computed(() => resolveEngine(route.params.engine))
+const engineValid = computed(() => !route.params.engine || Boolean(ENGINES[route.params.engine]))
+const chatType = computed(() => isLoveMaster.value ? 'chain' : engine.value.chatType)
+const pageTitle = computed(() => isLoveMaster.value
+  ? 'AI恋爱大师 - 对话记录'
+  : `${engine.value.shortLabel} - 对话记录`)
+const themeClass = computed(() => isLoveMaster.value ? 'theme-love' : engine.value.themeClass)
+const pageStyle = computed(() => ({ '--accent': isLoveMaster.value ? 'var(--love)' : engine.value.accent }))
+const basePath = computed(() => isLoveMaster.value ? '/love-master' : engine.value.path)
+const heroHeadline = computed(() => ({
+  react: '继续推进任务',
+  toolcalling: '让工具结构化地接力',
+  code: '让代码替你行动'
+}[engine.value.key]))
 useHead({ title: pageTitle })
 
 async function loadSessions() {
@@ -97,14 +115,13 @@ async function handleNewSession() {
   try {
     const res = await createSession(chatType.value, '新对话')
     if (res.code === 0) {
-      const base = isLoveMaster.value ? '/love-master' : '/super-agent'
-      router.push(base + '/' + res.data.session_id)
+      router.push(basePath.value + '/' + res.data.session_id)
     }
   } catch (e) { /* ignore */ }
 }
 
 function goToChat(s) {
-  router.push((isLoveMaster.value ? '/love-master' : '/super-agent') + '/' + s.session_id)
+  router.push(basePath.value + '/' + s.session_id)
 }
 
 async function startRename(s) {
@@ -138,7 +155,21 @@ function formatTime(isoStr) {
     ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
     : d.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
 }
-onMounted(loadSessions)
+watch(() => route.params.engine, () => {
+  if (!isLoveMaster.value && !engineValid.value) {
+    router.replace('/super-agent')
+    return
+  }
+  loadSessions()
+})
+
+onMounted(() => {
+  if (!isLoveMaster.value && !engineValid.value) {
+    router.replace('/super-agent')
+    return
+  }
+  loadSessions()
+})
 </script>
 
 <style scoped>
@@ -160,6 +191,8 @@ onMounted(loadSessions)
 .new-btn, .empty-action { flex-shrink: 0; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 18px; color: #08111b; background: var(--accent); border: 0; border-radius: 12px; font-weight: 800; box-shadow: 0 12px 30px color-mix(in srgb, var(--accent) 16%, transparent); transition: .2s; }
 .new-btn:hover, .empty-action:hover { transform: translateY(-2px); filter: brightness(1.08); }
 .plus { font-size: 22px; font-weight: 400; }
+.engine-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: -22px 0 42px; }
+.engine-switch-row > span { color: #5f6c84; font-size: 11px; }
 .list-meta { display: flex; justify-content: space-between; margin-bottom: 14px; color: #66738b; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .session-list { display: flex; flex-direction: column; gap: 10px; }
 .session-card { display: flex; align-items: center; gap: 16px; min-height: 84px; padding: 14px 16px; background: rgba(15,23,42,.66); border: 1px solid var(--line); border-radius: 16px; cursor: pointer; transition: .2s; }
@@ -190,6 +223,7 @@ onMounted(loadSessions)
   .session-nav { grid-template-columns: 1fr auto; }.mini-brand { display: none; }
   .session-shell { padding-top: 52px; }.session-hero { align-items: flex-start; flex-direction: column; margin-bottom: 48px; }
   .new-btn { width: 100%; justify-content: center; }
+  .engine-switch-row { flex-direction: column; align-items: flex-start; margin-top: -8px; }
   .session-card { gap: 12px; }.session-icon { width: 42px; height: 42px; flex-basis: 42px; }
   .open-arrow { display: none; }.rename-hint { display: none; }
 }

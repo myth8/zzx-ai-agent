@@ -20,7 +20,7 @@
         <span>SAFE CONVERSATION</span>
         <p>慢慢说，这里会认真听。</p>
       </div>
-      <ChatRoom :messages="messages" :connection-status="connectionStatus" ai-type="love" @send-message="sendMessage" />
+      <ChatRoom :messages="messages" :connection-status="connectionStatus" ai-type="love" :loading="loadingMessages" @send-message="sendMessage" />
     </section>
   </main>
 </template>
@@ -42,13 +42,17 @@ const route = useRoute()
 const messages = ref([])
 const sessionId = ref(route.params.sessionId || "")
 const connectionStatus = ref('disconnected')
+const loadingMessages = ref(false)
 let eventSource = null
+
+const LOVE_WELCOME = '欢迎来到 AI 恋爱大师。你可以从最近发生的一件小事说起，我会陪你梳理感受，也会给出坦诚而有边界感的建议。'
 
 async function loadSessionMessages(sid) {
   sessionId.value = sid
   messages.value = []
-  if (sid) {
-    try {
+  loadingMessages.value = true
+  try {
+    if (sid) {
       const res = await getSessionMessages(sid)
       if (res.code === 0 && res.data) {
         for (const m of res.data) {
@@ -60,8 +64,12 @@ async function loadSessionMessages(sid) {
           })
         }
       }
-    } catch (e) { /* ignore */ }
+    }
+  } catch (e) { /* keep chat usable even if history fetch fails */ }
+  finally {
+    loadingMessages.value = false
   }
+  if (messages.value.length === 0) addMessage(LOVE_WELCOME, false)
 }
 
 const addMessage = (content, isUser) => messages.value.push({ content, isUser, time: Date.now() })
@@ -94,7 +102,7 @@ const goBack = () => router.push('/love-master')
 watch(() => route.params.sessionId, (newSid) => { if (newSid) loadSessionMessages(newSid) })
 onMounted(() => {
   if (route.params.sessionId) loadSessionMessages(route.params.sessionId)
-  else addMessage('欢迎来到 AI 恋爱大师。你可以从最近发生的一件小事说起，我会陪你梳理感受，也会给出坦诚而有边界感的建议。', false)
+  else addMessage(LOVE_WELCOME, false)
 })
 onBeforeUnmount(() => { if (eventSource) eventSource.close() })
 </script>
