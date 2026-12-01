@@ -9,6 +9,7 @@ from app.llm.tool_registry import build_agent_tools
 from .agents import CodeAgent, MultiStepAgent, ToolCallingAgent
 from .registry import ENGINE_LABELS, normalize_engine
 from .tools import build_tool_specs
+from .managed_agents import build_managed_agent_tools
 from .types import ActionOutput, AgentEvent
 from app.telemetry import TelemetryRecorder
 from app.utils.responses import get_request_id
@@ -30,19 +31,34 @@ _EVENT_PREFIX = {
 _COMMON_INSTRUCTIONS = "请始终使用简体中文回答。\n\n【角色与业务背景】\n"
 
 
-def _build_agent(engine: str, instructions: str) -> MultiStepAgent:
+def _build_agent(
+    engine: str,
+    instructions: str,
+    planning_interval: int | None = None,
+    planning_max_steps: int | None = None,
+    parallel_tool_calls: bool | None = None,
+) -> MultiStepAgent:
     tool_specs = build_tool_specs(build_agent_tools())
     tools = list(tool_specs.values())
+    # Managed agents are ordinary ToolSpecs for both MultiStep engines. Child
+    # agents are built without this list, so delegation stays single-level.
+    tools.extend(build_managed_agent_tools())
     if engine == "code":
         return CodeAgent(
             tools=tools,
             instructions=instructions,
             max_steps=Config.MULTISTEP_MAX_STEPS,
+            planning_interval=planning_interval,
+            planning_max_steps=planning_max_steps,
+            parallel_tool_calls=parallel_tool_calls,
         )
     return ToolCallingAgent(
         tools=tools,
         instructions=instructions,
         max_steps=Config.MULTISTEP_MAX_STEPS,
+        planning_interval=planning_interval,
+        planning_max_steps=planning_max_steps,
+        parallel_tool_calls=parallel_tool_calls,
     )
 
 
@@ -54,6 +70,9 @@ def stream_multistep_agent(
     user_id=None,
     session_id: str = "",
     llm_ref=None,
+    planning_interval: int | None = None,
+    planning_max_steps: int | None = None,
+    parallel_tool_calls: bool | None = None,
 ):
     """Yield the existing SSE text protocol for a MultiStepAgent run.
 
@@ -70,7 +89,13 @@ def stream_multistep_agent(
         engine, session_id or "-", len(message),
     )
     started = time.time()
-    agent = _build_agent(engine, instructions)
+    agent = _build_agent(
+        engine,
+        instructions,
+        planning_interval=planning_interval,
+        planning_max_steps=planning_max_steps,
+        parallel_tool_calls=parallel_tool_calls,
+    )
     recorder = TelemetryRecorder(
         engine,
         session_id=session_id,
@@ -103,12 +128,37 @@ def stream_multistep_agent(
     # request setup are not mixed into model/tool latency.
     recorder.set_output(final_answer)
     duration_ms = int(getattr(agent, "duration_seconds", time.time() - started) * 1000)
+    managed = (
+        agent.managed_agent_stats()
+        if hasattr(agent, "managed_agent_stats")
+        else {}
+    )
     meta = {
         "engine": engine,
         "engine_label": ENGINE_LABELS.get(engine, engine),
-        # steps == number of model decisions (LLM calls), comparable with the
-        # callback count used by the LangChain engine.
-        "steps": getattr(agent, "llm_calls", agent.step_count),
+        # steps is the action loop count. Planning is a separate model call,
+        # so it must not silently inflate the historical steps metric.
+        "steps": agent.step_count,
+        "llm_calls": getattr(agent, "llm_calls", agent.step_count),
+        "managed_agent_calls": managed.get("calls", 0),
+        "managed_agent_steps": managed.get("steps", 0),
+        "managed_agent_llm_calls": managed.get("llm_calls", 0),
+        "managed_agent_prompt_tokens": managed.get("prompt_tokens", 0),
+        "managed_agent_completion_tokens": managed.get("completion_tokens", 0),
+        "managed_agent_duration_ms": managed.get("duration_ms", 0),
+        "managed_agent_errors": managed.get("errors", 0),
+        "total_prompt_tokens": agent.token_usage.input_tokens + managed.get("prompt_tokens", 0),
+        "total_completion_tokens": agent.token_usage.output_tokens + managed.get("completion_tokens", 0),
+        "total_llm_calls": getattr(agent, "llm_calls", agent.step_count) + managed.get("llm_calls", 0),
+        "planning_interval": getattr(agent, "planning_interval", 0),
+        "planning_calls": getattr(agent, "planning_calls", 0),
+        "planning_prompt_tokens": getattr(agent, "planning_prompt_tokens", 0),
+        "planning_completion_tokens": getattr(agent, "planning_completion_tokens", 0),
+        "planning_duration_ms": getattr(agent, "planning_duration_ms", 0),
+        "plan_steps": getattr(agent, "plan_steps", 0),
+        "planning_errors": getattr(agent, "planning_errors", 0),
+        "parallel_tool_calls": getattr(agent, "parallel_tool_calls", False),
+        "parallel_batches": getattr(agent, "parallel_batches", 0),
         "tool_calls": agent.tool_call_count,
         "tool_errors": getattr(agent, "tool_error_count", 0),
         "prompt_tokens": agent.token_usage.input_tokens,

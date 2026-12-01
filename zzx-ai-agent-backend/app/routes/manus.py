@@ -52,6 +52,30 @@ def _resolve_engine(requested: str, session: dict | None = None) -> str:
     return normalize_engine(requested or "react")
 
 
+def _resolve_planning_interval() -> int | None:
+    raw = request.args.get("planning_interval", "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("planning_interval 必须是整数") from exc
+    if value < 0 or value > 20:
+        raise ValueError("planning_interval 必须在 0 到 20 之间")
+    return value
+
+
+def _resolve_parallel_tools() -> bool | None:
+    raw = request.args.get("parallel_tools", "").strip().lower()
+    if not raw:
+        return None
+    if raw in {"1", "true", "on", "yes"}:
+        return True
+    if raw in {"0", "false", "off", "no"}:
+        return False
+    raise ValueError("parallel_tools 必须是 0 或 1")
+
+
 @manus_bp.route("/api/ai/manus/chat")
 @login_required
 @chat_rate_limit
@@ -76,6 +100,16 @@ def chat():
         engine = _resolve_engine(request.args.get("engine", ""), session)
     except ValueError as exc:
         return api_error("ENGINE_INVALID", str(exc), 409 if session else 400)
+
+    try:
+        planning_interval = _resolve_planning_interval()
+    except ValueError as exc:
+        return api_error("PLANNING_INVALID", str(exc), 400)
+
+    try:
+        parallel_tools = _resolve_parallel_tools()
+    except ValueError as exc:
+        return api_error("PARALLEL_INVALID", str(exc), 400)
 
     if session_id:
         save_message(user_id, session_id, "user", message)
@@ -105,4 +139,7 @@ def chat():
         user_id,
         session_id,
         llm,
+        planning_interval,
+        None,
+        parallel_tools,
     )

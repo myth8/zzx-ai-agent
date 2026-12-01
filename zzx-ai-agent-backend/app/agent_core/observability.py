@@ -78,3 +78,24 @@ class AgentTrace:
 
     def tool_error(self, **fields: Any) -> None:
         self._emit("tool_error", **fields)
+
+    def tool_end(self, **fields: Any) -> None:
+        self._emit("tool_end", **fields)
+
+    def plan_start(self, **fields: Any) -> None:
+        self._emit("plan_start", **fields)
+
+    def plan_end(self, **fields: Any) -> None:
+        self._emit("plan_end", **fields)
+
+    def plan_error(self, **fields: Any) -> None:
+        self._emit("plan_error", **fields)
+
+    def managed_agent_start(self, **fields: Any) -> None:
+        self._emit("managed_agent_start", **fields)
+
+    def managed_agent_end(self, **fields: Any) -> None:
+        self._emit("managed_agent_end", **fields)
+
+    def managed_agent_error(self, **fields: Any) -> None:
+        self._emit("managed_agent_error", **fields)
