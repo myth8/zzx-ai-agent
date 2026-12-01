@@ -83,6 +83,26 @@ class ActionOutput:
 
 
 @dataclass
+class TaskPlan:
+    """A high-level plan produced before/periodically during a run."""
+
+    goal: str
+    steps: list[str]
+    success_criteria: str = ""
+    raw: str = ""
+    parse_fallback: bool = False
+
+    def to_text(self) -> str:
+        lines = ["## 执行计划", "", f"目标：{self.goal}"]
+        if self.steps:
+            lines.append("步骤：")
+            lines.extend(f"{index}. {step}" for index, step in enumerate(self.steps, 1))
+        if self.success_criteria:
+            lines.extend(["", f"完成标准：{self.success_criteria}"])
+        return "\n".join(lines)
+
+
+@dataclass
 class RunResult:
     output: Any
     state: str
