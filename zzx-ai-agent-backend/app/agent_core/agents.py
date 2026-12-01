@@ -17,13 +17,15 @@ want to run here.
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from abc import ABC, abstractmethod
 from typing import Any, Generator
 
 from app.config import Config
 from .local_python_executor import LocalPythonExecutor
-from .memory import ActionStep, AgentMemory, TaskStep
+from .memory import ActionStep, AgentMemory, PlanningStep, TaskStep
 from .models import OpenAIChatModel
+from .planner import TaskPlanner
 from .observability import AgentTrace
 from .prompts import load_text_prompt, render_template
 from .tools import FINAL_ANSWER_TOOL, ToolSpec
@@ -39,6 +41,7 @@ from .types import (
     RunResult,
     TokenUsage,
     ToolCall,
+    Timing,
 )
 from .utils import BASE_BUILTIN_MODULES, compact_text, fix_final_answer_code, parse_code_blobs, truncate_content
 
@@ -76,6 +79,10 @@ class MultiStepAgent(ABC):
         prompt_template: str,
         instructions: str | None = None,
         max_steps: int = 15,
+        planning_interval: int | None = None,
+        planning_max_steps: int | None = None,
+        parallel_tool_calls: bool | None = None,
+        max_tool_workers: int | None = None,
     ):
         self.tools = {tool.name: tool for tool in tools}
         # final_answer is not a real tool: it is the marker used by the model
@@ -86,6 +93,35 @@ class MultiStepAgent(ABC):
         self.prompt_template = prompt_template
         self.instructions = instructions
         self.max_steps = max_steps
+        self.planning_interval = max(
+            0,
+            int(
+                Config.MULTISTEP_PLANNING_INTERVAL
+                if planning_interval is None
+                else planning_interval
+            ),
+        )
+        self.planning_max_steps = max(
+            1,
+            int(
+                Config.MULTISTEP_PLANNING_MAX_STEPS
+                if planning_max_steps is None
+                else planning_max_steps
+            ),
+        )
+        self.parallel_tool_calls = (
+            Config.MULTISTEP_PARALLEL_TOOL_CALLS
+            if parallel_tool_calls is None
+            else bool(parallel_tool_calls)
+        )
+        self.max_tool_workers = max(
+            1,
+            int(
+                Config.MULTISTEP_MAX_TOOL_WORKERS
+                if max_tool_workers is None
+                else max_tool_workers
+            ),
+        )
         self.task: str | None = None
         self.memory = AgentMemory("")
         self.token_usage = TokenUsage()
@@ -94,6 +130,13 @@ class MultiStepAgent(ABC):
         self.tool_error_count = 0
         self.step_count = 0
         self.duration_seconds = 0.0
+        self.planning_calls = 0
+        self.planning_prompt_tokens = 0
+        self.planning_completion_tokens = 0
+        self.planning_duration_ms = 0
+        self.plan_steps = 0
+        self.planning_errors = 0
+        self.parallel_batches = 0
         self.trace: AgentTrace | None = None
 
     @property
@@ -116,14 +159,215 @@ class MultiStepAgent(ABC):
         self.llm_calls += 1
         self.token_usage.add(message.token_usage)
 
-    def write_memory_to_messages(self) -> list[ChatMessage]:
+    def managed_agent_stats(self) -> dict[str, Any]:
+        """Aggregate child-agent usage without counting it as parent steps."""
+        aggregate = {
+            "calls": 0,
+            "errors": 0,
+            "steps": 0,
+            "llm_calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "duration_ms": 0,
+            "by_agent": {},
+        }
+        for tool in self.tools.values():
+            stats = getattr(tool, "stats", None)
+            if stats is None:
+                continue
+            aggregate["calls"] += int(getattr(stats, "calls", 0) or 0)
+            aggregate["errors"] += int(getattr(stats, "errors", 0) or 0)
+            aggregate["steps"] += int(getattr(stats, "steps", 0) or 0)
+            aggregate["llm_calls"] += int(getattr(stats, "llm_calls", 0) or 0)
+            aggregate["prompt_tokens"] += int(getattr(stats, "prompt_tokens", 0) or 0)
+            aggregate["completion_tokens"] += int(getattr(stats, "completion_tokens", 0) or 0)
+            aggregate["duration_ms"] += int(getattr(stats, "duration_ms", 0) or 0)
+            for name, value in getattr(stats, "by_agent", {}).items():
+                aggregate["by_agent"][name] = value
+        return aggregate
+
+    def write_memory_to_messages(
+        self,
+        *,
+        include_system: bool = True,
+        include_planning: bool = True,
+    ) -> list[ChatMessage]:
         # Bounded, deterministic replay. Whole ActionSteps are omitted, so
         # ToolCalling assistant tool_calls always keep their tool responses.
         return self.memory.to_messages(
             max_chars=Config.MULTISTEP_CONTEXT_MAX_CHARS,
             keep_recent_steps=Config.MULTISTEP_CONTEXT_KEEP_STEPS,
             max_message_chars=Config.MULTISTEP_CONTEXT_MESSAGE_CHARS,
+            include_system=include_system,
+            include_planning=include_planning,
         )
+
+    def _should_plan(self, step_number: int) -> bool:
+        return self.planning_interval > 0 and (
+            step_number == 1
+            or (step_number - 1) % self.planning_interval == 0
+        )
+
+    def _run_planning(self, step_number: int) -> Generator[AgentEvent, None, None]:
+        """Generate one optional plan and add it to memory.
+
+        This is deliberately best-effort: a malformed plan or a model error
+        must not abort the underlying task.
+        """
+        is_initial = step_number == 1
+        if self.trace:
+            self.trace.event(
+                "plan_start",
+                step=step_number,
+                is_initial=is_initial,
+                planning_interval=self.planning_interval,
+            )
+        yield AgentEvent("think", "正在生成执行计划。")
+        history = None
+        if not is_initial:
+            history = self.write_memory_to_messages(
+                include_system=False,
+                include_planning=False,
+            )
+        tool_lines = "\n".join(
+            tool.to_prompt_line()
+            for name, tool in self.tools.items()
+            if name != "final_answer"
+        )
+        planner = TaskPlanner(self.model, max_steps=self.planning_max_steps)
+        result = planner.generate(
+            self.task or "",
+            tool_lines=tool_lines,
+            history_messages=history,
+            is_initial=is_initial,
+            remaining_steps=max(0, self.max_steps - step_number + 1),
+        )
+        self.planning_calls += 1
+        self.planning_duration_ms += result.duration_ms
+        if result.model_message is not None:
+            usage = result.model_message.token_usage
+            if usage is not None:
+                self.planning_prompt_tokens += usage.input_tokens
+                self.planning_completion_tokens += usage.output_tokens
+            self._record_usage(result.model_message)
+
+        if result.plan is None:
+            self.planning_errors += 1
+            if self.trace:
+                self.trace.plan_error(
+                    step=step_number,
+                    error_type=result.error_type or "PlanParseError",
+                    duration_ms=result.duration_ms,
+                )
+            yield AgentEvent("think", "规划未生成有效计划，继续直接执行。")
+            return
+
+        plan = result.plan
+        self.plan_steps = len(plan.steps)
+        planning_step = PlanningStep(
+            step_number=step_number,
+            plan=plan,
+            timing=Timing(
+                start_time=time.time() - result.duration_ms / 1000,
+                end_time=time.time(),
+            ),
+            model_output_message=result.model_message,
+            token_usage=result.model_message.token_usage if result.model_message else None,
+            is_initial=is_initial,
+            parse_fallback=result.parse_fallback,
+        )
+        self.memory.append(planning_step)
+        if self.trace:
+            self.trace.plan_end(
+                step=step_number,
+                is_initial=is_initial,
+                plan_steps=len(plan.steps),
+                parse_fallback=result.parse_fallback,
+                prompt_tokens=(
+                    result.model_message.token_usage.input_tokens
+                    if result.model_message and result.model_message.token_usage
+                    else 0
+                ),
+                completion_tokens=(
+                    result.model_message.token_usage.output_tokens
+                    if result.model_message and result.model_message.token_usage
+                    else 0
+                ),
+                duration_ms=result.duration_ms,
+            )
+        yield AgentEvent("think", f"已生成 {len(plan.steps)} 步执行计划。")
+
+    def _can_parallelize(self, tool_calls: list[ToolCall]) -> bool:
+        if not self.parallel_tool_calls or len(tool_calls) <= 1:
+            return False
+        for call in tool_calls:
+            tool = self.tools.get(call.name)
+            if tool is None or call.name == "final_answer" or not tool.parallel_safe:
+                return False
+        return True
+
+    def _parallel_tool_calls(
+        self,
+        tool_calls: list[ToolCall],
+        memory_step: ActionStep,
+    ) -> Generator[AgentEvent, None, None]:
+        """Execute a safe tool batch concurrently, then write by original order.
+
+        All tools in the batch must be explicitly ``parallel_safe``; the
+        caller checks this before entering. Memory and Observation order follow
+        the model's original tool_calls order, not future completion order.
+        """
+        self.parallel_batches += 1
+        memory_step.tool_calls.extend(tool_calls)
+        self.tool_call_count += len(tool_calls)
+        for index, call in enumerate(tool_calls):
+            if self.trace:
+                self.trace.tool_start(tool=call.name)
+            yield AgentEvent("step", f"并行调用工具 {call.name}")
+
+        def invoke_one(index: int, call: ToolCall):
+            started = time.time()
+            try:
+                result = self.tools[call.name].invoke(call.arguments)
+                return index, call, result, None, int((time.time() - started) * 1000)
+            except Exception as exc:  # noqa: BLE001 - turned into tool response
+                return index, call, None, exc, int((time.time() - started) * 1000)
+
+        results: list[tuple] = []
+        with ThreadPoolExecutor(max_workers=min(self.max_tool_workers, len(tool_calls))) as pool:
+            futures = [pool.submit(invoke_one, index, call) for index, call in enumerate(tool_calls)]
+            for future in as_completed(futures):
+                results.append(future.result())
+
+        results.sort(key=lambda item: item[0])
+        observations: list[str] = []
+        for index, call, result, error, duration_ms in results:
+            if error is not None:
+                self.tool_error_count += 1
+                if self.trace:
+                    self.trace.tool_error(
+                        tool=call.name,
+                        error_type=type(error).__name__,
+                        duration_ms=duration_ms,
+                        parallel=True,
+                    )
+                error_text = f"工具 {call.name} 执行失败：{type(error).__name__}: {error}"
+                memory_step.tool_responses.append(
+                    ChatMessage(role=MessageRole.TOOL, content=error_text, tool_call_id=call.id)
+                )
+                observations.append(error_text)
+                yield AgentEvent("observe", error_text)
+                continue
+            if self.trace:
+                self.trace.tool_end(tool=call.name, duration_ms=duration_ms, parallel=True)
+            observation = compact_text(result)
+            memory_step.tool_responses.append(
+                ChatMessage(role=MessageRole.TOOL, content=observation, tool_call_id=call.id)
+            )
+            observations.append(f"{call.name}: {observation}")
+            yield AgentEvent("step", f"工具 {call.name} 执行完成")
+            yield AgentEvent("observe", observation)
+        memory_step.observations = "\n".join(observations)
 
     def run_stream(self, task: str) -> Generator[AgentEvent | ActionOutput, None, None]:
         """Yield progress events and finally exactly one ActionOutput."""
@@ -135,12 +379,25 @@ class MultiStepAgent(ABC):
         self.tool_call_count = 0
         self.tool_error_count = 0
         self.step_count = 0
+        self.planning_calls = 0
+        self.planning_prompt_tokens = 0
+        self.planning_completion_tokens = 0
+        self.planning_duration_ms = 0
+        self.plan_steps = 0
+        self.planning_errors = 0
+        self.parallel_batches = 0
+        for tool in self.tools.values():
+            if hasattr(tool, "reset_stats"):
+                tool.reset_stats()
+            if hasattr(tool, "trace"):
+                tool.trace = self.trace
         started = time.time()
         if self.trace:
             self.trace.run_start(
                 max_steps=self.max_steps,
                 task_chars=len(task or ""),
                 tools=len(self.tools),
+                planning_interval=self.planning_interval,
             )
         self._before_run()
 
@@ -150,6 +407,8 @@ class MultiStepAgent(ABC):
 
         while self.step_count < self.max_steps and not got_final:
             step_number = self.step_count + 1
+            if self._should_plan(step_number):
+                yield from self._run_planning(step_number)
             action_step = ActionStep(step_number=step_number, timing=_timing_start())
             self.step_count = step_number
             step_started = time.time()
@@ -204,17 +463,48 @@ class MultiStepAgent(ABC):
 
         self.duration_seconds = time.time() - started
         text = _stringify_answer(final_answer)
+        context_stats = dict(self.memory.last_context_stats)
+        context_stats["planning"] = {
+            "interval": self.planning_interval,
+            "calls": self.planning_calls,
+            "prompt_tokens": self.planning_prompt_tokens,
+            "completion_tokens": self.planning_completion_tokens,
+            "duration_ms": self.planning_duration_ms,
+            "plan_steps": self.plan_steps,
+            "errors": self.planning_errors,
+        }
+        managed_agents = self.managed_agent_stats()
+        context_stats["managed_agents"] = managed_agents
+        context_stats["parallel"] = {
+            "enabled": self.parallel_tool_calls,
+            "batches": self.parallel_batches,
+            "max_workers": self.max_tool_workers,
+        }
         if self.trace:
             self.trace.run_finish(
                 status="success",
                 steps=self.step_count,
                 llm_calls=self.llm_calls,
+                planning_calls=self.planning_calls,
+                planning_prompt_tokens=self.planning_prompt_tokens,
+                planning_completion_tokens=self.planning_completion_tokens,
+                planning_duration_ms=self.planning_duration_ms,
+                plan_steps=self.plan_steps,
+                planning_errors=self.planning_errors,
+                parallel_batches=self.parallel_batches,
+                managed_agent_calls=managed_agents["calls"],
+                managed_agent_steps=managed_agents["steps"],
+                managed_agent_llm_calls=managed_agents["llm_calls"],
+                managed_agent_prompt_tokens=managed_agents["prompt_tokens"],
+                managed_agent_completion_tokens=managed_agents["completion_tokens"],
+                managed_agent_duration_ms=managed_agents["duration_ms"],
+                managed_agent_errors=managed_agents["errors"],
                 tool_calls=self.tool_call_count,
                 tool_errors=self.tool_error_count,
                 prompt_tokens=self.token_usage.input_tokens,
                 completion_tokens=self.token_usage.output_tokens,
                 duration_ms=int(self.duration_seconds * 1000),
-                context=self.memory.last_context_stats,
+                context=context_stats,
                 output_chars=len(text),
             )
         yield AgentEvent("final", text)
@@ -277,6 +567,10 @@ class ToolCallingAgent(MultiStepAgent):
         instructions: str | None = None,
         max_steps: int | None = None,
         prompt_template: str | None = None,
+        planning_interval: int | None = None,
+        planning_max_steps: int | None = None,
+        parallel_tool_calls: bool | None = None,
+        max_tool_workers: int | None = None,
     ):
         super().__init__(
             tools=tools,
@@ -284,6 +578,10 @@ class ToolCallingAgent(MultiStepAgent):
             prompt_template=prompt_template or load_text_prompt("project_toolcalling.md"),
             instructions=instructions,
             max_steps=max_steps or Config.MULTISTEP_MAX_STEPS,
+            planning_interval=planning_interval,
+            planning_max_steps=planning_max_steps,
+            parallel_tool_calls=parallel_tool_calls,
+            max_tool_workers=max_tool_workers,
         )
 
     def initialize_system_prompt(self) -> str:
@@ -330,6 +628,11 @@ class ToolCallingAgent(MultiStepAgent):
                 "或调用 final_answer 结束任务。"
             )
 
+        if self._can_parallelize(tool_calls):
+            yield from self._parallel_tool_calls(tool_calls, memory_step)
+            yield ActionOutput(output=None, is_final_answer=False)
+            return
+
         final_answer: Any = None
         got_final = False
         for call in tool_calls:
@@ -346,6 +649,8 @@ class ToolCallingAgent(MultiStepAgent):
             tool = self.tools.get(call.name)
             if tool is None:
                 self.tool_error_count += 1
+                if self.trace:
+                    self.trace.tool_error(tool=call.name, error_type="UnknownTool")
                 error_text = f"未知工具：{call.name}。可用工具：{', '.join(self.tools)}"
                 memory_step.tool_responses.append(
                     ChatMessage(
@@ -359,10 +664,19 @@ class ToolCallingAgent(MultiStepAgent):
                 continue
 
             self.tool_call_count += 1
+            tool_started = time.time()
+            if self.trace:
+                self.trace.tool_start(tool=call.name)
             try:
                 result = tool.invoke(call.arguments)
             except Exception as exc:
                 self.tool_error_count += 1
+                if self.trace:
+                    self.trace.tool_error(
+                        tool=call.name,
+                        error_type=type(exc).__name__,
+                        duration_ms=int((time.time() - tool_started) * 1000),
+                    )
                 error_text = f"工具 {call.name} 执行失败：{type(exc).__name__}: {exc}"
                 memory_step.tool_responses.append(
                     ChatMessage(
@@ -376,6 +690,11 @@ class ToolCallingAgent(MultiStepAgent):
                 logger.warning("ToolCallingAgent tool failed tool=%s error=%s", call.name, exc)
                 continue
 
+            if self.trace:
+                self.trace.tool_end(
+                    tool=call.name,
+                    duration_ms=int((time.time() - tool_started) * 1000),
+                )
             observation = compact_text(result)
             memory_step.tool_responses.append(
                 ChatMessage(
@@ -422,6 +741,10 @@ class CodeAgent(MultiStepAgent):
         max_steps: int | None = None,
         additional_authorized_imports: list[str] | None = None,
         prompt_template: str | None = None,
+        planning_interval: int | None = None,
+        planning_max_steps: int | None = None,
+        parallel_tool_calls: bool | None = None,
+        max_tool_workers: int | None = None,
     ):
         self.additional_authorized_imports = additional_authorized_imports or []
         self.authorized_imports = sorted(
@@ -439,6 +762,11 @@ class CodeAgent(MultiStepAgent):
             prompt_template=prompt_template or load_text_prompt("project_code.md"),
             instructions=instructions,
             max_steps=max_steps or Config.MULTISTEP_MAX_STEPS,
+            planning_interval=planning_interval,
+            planning_max_steps=planning_max_steps,
+            # CodeAgent does not parallelize arbitrary Python code.
+            parallel_tool_calls=False,
+            max_tool_workers=max_tool_workers,
         )
 
     def initialize_system_prompt(self) -> str:
@@ -468,10 +796,25 @@ class CodeAgent(MultiStepAgent):
             """
             def invoke(*args, **kwargs):
                 self.code_tool_calls += 1
+                tool_started = time.time()
+                if self.trace:
+                    self.trace.tool_start(tool=spec.name)
                 try:
-                    return spec(*args, **kwargs)
-                except Exception:
+                    result = spec(*args, **kwargs)
+                    if self.trace:
+                        self.trace.tool_end(
+                            tool=spec.name,
+                            duration_ms=int((time.time() - tool_started) * 1000),
+                        )
+                    return result
+                except Exception as exc:
                     self.code_tool_errors += 1
+                    if self.trace:
+                        self.trace.tool_error(
+                            tool=spec.name,
+                            error_type=type(exc).__name__,
+                            duration_ms=int((time.time() - tool_started) * 1000),
+                        )
                     raise
             invoke.__name__ = spec.name
             invoke.__doc__ = spec.description
