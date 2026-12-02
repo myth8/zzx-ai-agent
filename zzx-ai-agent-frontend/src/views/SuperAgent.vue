@@ -17,6 +17,10 @@
             <option v-for="item in engines" :key="item.key" :value="item.key">{{ item.shortLabel }}</option>
           </select>
         </label>
+        <label v-if="engine.key !== 'react'" class="planning-toggle">
+          <input v-model="planningEnabled" type="checkbox">
+          <span>规划</span>
+        </label>
         <div class="session-label" v-if="sessionId"><i></i>{{ sessionId.slice(0,6).toUpperCase() }}</div>
       </div>
     </header>
@@ -26,15 +30,15 @@
         <span>{{ engine.eyebrow }}</span>
         <p>{{ engine.bestFor }}</p>
       </div>
-      <div v-if="runStats" class="run-stats">
-        <span><i></i>{{ runStats.engine_label }}</span>
-        <span>步数 <b>{{ runStats.steps }}</b></span>
-        <span>工具调用 <b>{{ runStats.tool_calls }}</b></span>
-        <span v-if="runStats.tool_errors">工具错误 <b>{{ runStats.tool_errors }}</b></span>
-        <span>Token <b>{{ runStats.prompt_tokens + runStats.completion_tokens }}</b></span>
-        <span>耗时 <b>{{ (runStats.duration_ms / 1000).toFixed(1) }}s</b></span>
-      </div>
-      <ChatRoom :messages="messages" :connection-status="connectionStatus" ai-type="super" :engine-label="engine.shortLabel" :loading="loadingMessages" @send-message="sendMessage" />
+      <ChatRoom
+        :messages="messages"
+        :connection-status="connectionStatus"
+        ai-type="super"
+        :engine-label="engine.shortLabel"
+        :run-stats="runStats"
+        :loading="loadingMessages"
+        @send-message="sendMessage"
+      />
     </section>
   </main>
 </template>
@@ -59,6 +63,7 @@ const sessionId = ref(route.params.sessionId || '')
 const connectionStatus = ref('disconnected')
 const runStats = ref(null)
 const loadingMessages = ref(false)
+const planningEnabled = ref(false)
 const engine = computed(() => resolveEngine(route.params.engine))
 let eventSource = null
 
@@ -108,7 +113,12 @@ const sendMessage = (message) => {
   runStats.value = null
   if (eventSource) eventSource.close()
   connectionStatus.value = 'connecting'
-  eventSource = chatWithManus(message, sessionId.value, engine.value.key)
+  eventSource = chatWithManus(
+    message,
+    sessionId.value,
+    engine.value.key,
+    planningEnabled.value ? 3 : 0,
+  )
   eventSource.onmessage = (event) => {
     const data = event.data
     if (data === '[THINKING]') return
@@ -172,15 +182,13 @@ onBeforeUnmount(() => { if (eventSource) eventSource.close() })
 .engine-picker { display: flex; align-items: center; gap: 7px; padding: 5px 6px 5px 10px; background: rgba(255,255,255,.025); border: 1px solid var(--line); border-radius: 9px; }
 .engine-picker span { color: #5f6c84; font-size: 8px; font-weight: 800; letter-spacing: .12em; }
 .engine-picker select { padding: 4px 6px; color: #d5dfef; background: #0c1424; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; outline: none; }
+.planning-toggle { display: flex; align-items: center; gap: 5px; color: #7d8ba2; font-size: 10px; font-weight: 700; cursor: pointer; }
+.planning-toggle input { accent-color: var(--primary); }
 .session-label { justify-self: end; display: flex; align-items: center; gap: 7px; color: #64718a; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
 .session-label i { width: 5px; height: 5px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
 .workspace-content { position: relative; z-index: 1; width: min(1100px, calc(100% - 40px)); margin: 0 auto; padding: 26px 0 34px; }
 .workspace-intro { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; color: #56637a; font-size: 10px; letter-spacing: .13em; }
 .workspace-intro p { color: #68758c; font-size: 12px; letter-spacing: 0; }
-.run-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.run-stats span { display: flex; align-items: center; gap: 6px; padding: 6px 9px; color: #66738b; background: rgba(255,255,255,.025); border: 1px solid var(--line); border-radius: 8px; font-size: 9px; font-weight: 700; letter-spacing: .06em; }
-.run-stats i { width: 5px; height: 5px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 7px var(--primary); }
-.run-stats b { color: #c5d0e2; font-size: 10px; }
 @media (max-width: 700px) {
   .workspace-header { height: 64px; grid-template-columns: 1fr auto; padding: 0 14px; }.workspace-title { display: none; }
   .session-label { display: none; }.engine-picker { padding-left: 8px; }
