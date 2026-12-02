@@ -15,7 +15,7 @@ from app.agent_core.registry import (
     engine_for_chat_type,
     normalize_engine,
 )
-from app.agent_core.tools import build_tool_specs
+from app.agent_core.tools import ToolSpec, build_tool_specs
 from app.agent_core import runner
 from app.agent_core.types import (
     ActionOutput,
@@ -290,10 +290,29 @@ class RunnerTest(unittest.TestCase):
     def test_stream_maps_events_and_meta(self):
         class FakeAgent:
             step_count = 2
-            llm_calls = 2
+            llm_calls = 3
+            planning_interval = 3
+            planning_calls = 1
+            planning_prompt_tokens = 8
+            planning_completion_tokens = 4
+            planning_duration_ms = 50
+            plan_steps = 3
+            planning_errors = 0
             tool_call_count = 1
             tool_error_count = 0
             token_usage = TokenUsage(input_tokens=30, output_tokens=12)
+
+            def managed_agent_stats(self):
+                return {
+                    "calls": 1,
+                    "errors": 0,
+                    "steps": 3,
+                    "llm_calls": 3,
+                    "prompt_tokens": 20,
+                    "completion_tokens": 5,
+                    "duration_ms": 50,
+                    "by_agent": {"research_agent": {"calls": 1}},
+                }
 
             def run_stream(self, task):
                 yield AgentEvent("think", "working")
@@ -309,7 +328,28 @@ class RunnerTest(unittest.TestCase):
         meta = json.loads(next(chunk for chunk in chunks if chunk.startswith("[META]")).split(" ", 1)[1])
         self.assertEqual(meta["engine"], "code")
         self.assertEqual(meta["steps"], 2)
+        self.assertEqual(meta["llm_calls"], 3)
+        self.assertEqual(meta["planning_calls"], 1)
+        self.assertEqual(meta["plan_steps"], 3)
+        self.assertEqual(meta["managed_agent_calls"], 1)
+        self.assertEqual(meta["managed_agent_steps"], 3)
+        self.assertEqual(meta["total_llm_calls"], 6)
         self.assertEqual(meta["tool_calls"], 1)
+
+
+class PlanningParameterTest(unittest.TestCase):
+    def test_planning_interval_query_is_validated(self):
+        from flask import Flask
+        from app.routes.manus import _resolve_planning_interval
+
+        app = Flask(__name__)
+        with app.test_request_context('/?planning_interval=3'):
+            self.assertEqual(_resolve_planning_interval(), 3)
+        with app.test_request_context('/?planning_interval=0'):
+            self.assertEqual(_resolve_planning_interval(), 0)
+        with app.test_request_context('/?planning_interval=-1'):
+            with self.assertRaises(ValueError):
+                _resolve_planning_interval()
 
 
 class EngineResolutionTest(unittest.TestCase):
@@ -334,3 +374,384 @@ class EngineRegistryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlannerTest(unittest.TestCase):
+    def test_json_plan_is_parsed_and_clamped(self):
+        from app.agent_core.planner import parse_task_plan
+
+        raw = json.dumps({
+            "goal": "写一份计划",
+            "steps": ["检索资料", "整理观点", "输出结论", "多余步骤"],
+            "success_criteria": "有引用",
+        })
+        plan = parse_task_plan(raw, "task", max_steps=3)
+        self.assertEqual(plan.goal, "写一份计划")
+        self.assertEqual(plan.steps, ["检索资料", "整理观点", "输出结论"])
+        self.assertFalse(plan.parse_fallback)
+
+    def test_fenced_json_plan_is_parsed(self):
+        from app.agent_core.planner import parse_task_plan
+
+        raw = '```json\n{"goal":"g","steps":["a","b"]}\n```'
+        plan = parse_task_plan(raw, "task", max_steps=6)
+        self.assertEqual(plan.steps, ["a", "b"])
+
+    def test_numbered_plan_falls_back_without_json(self):
+        from app.agent_core.planner import parse_task_plan
+
+        plan = parse_task_plan("1. 查询知识库\n2. 整理答案", "task", max_steps=6)
+        self.assertEqual(plan.steps, ["查询知识库", "整理答案"])
+        self.assertTrue(plan.parse_fallback)
+
+    def test_invalid_plan_returns_empty_steps(self):
+        from app.agent_core.planner import parse_task_plan
+
+        plan = parse_task_plan("", "task", max_steps=6)
+        self.assertEqual(plan.steps, [])
+        self.assertTrue(plan.parse_fallback)
+
+
+class PlanningAgentTest(unittest.TestCase):
+    def test_planning_adds_one_call_and_is_injected_into_memory(self):
+        from app.agent_core.memory import PlanningStep
+
+        plan = json.dumps({
+            "goal": "回答问题",
+            "steps": ["检索知识", "给出结论"],
+            "success_criteria": "回答完整",
+        })
+        model = ScriptedModel([
+            {"content": plan},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "ok"}, "c1")]},
+        ])
+        agent = ToolCallingAgent(
+            tools=make_tools(),
+            model=model,
+            max_steps=2,
+            planning_interval=1,
+        )
+        events = []
+        final = None
+        for item in agent.run_stream("question"):
+            if isinstance(item, AgentEvent):
+                events.append(item)
+            elif item.is_final_answer:
+                final = item.output
+
+        self.assertEqual(final, "ok")
+        self.assertEqual(agent.step_count, 1)
+        self.assertEqual(agent.llm_calls, 2)
+        self.assertEqual(agent.planning_calls, 1)
+        self.assertEqual(agent.plan_steps, 2)
+        self.assertTrue(any(isinstance(step, PlanningStep) for step in agent.memory.steps))
+        self.assertTrue(any("执行计划" in event.text for event in events))
+        messages = agent.memory.to_messages()
+        self.assertTrue(any("## 执行计划" in (message.content or "") for message in messages))
+
+    def test_planning_disabled_does_not_add_a_call(self):
+        model = ScriptedModel([
+            {"content": "直接回答"},
+        ])
+        agent = ToolCallingAgent(tools=make_tools(), model=model, max_steps=2)
+        for _ in agent.run_stream("question"):
+            pass
+        self.assertEqual(agent.planning_calls, 0)
+        self.assertEqual(agent.llm_calls, 1)
+
+    def test_bad_plan_degrades_without_blocking_task(self):
+        model = ScriptedModel([
+            {"content": ""},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "ok"}, "c1")]},
+        ])
+        agent = ToolCallingAgent(
+            tools=make_tools(),
+            model=model,
+            max_steps=2,
+            planning_interval=1,
+        )
+        final = None
+        for item in agent.run_stream("question"):
+            if not isinstance(item, AgentEvent) and item.is_final_answer:
+                final = item.output
+        self.assertEqual(final, "ok")
+        self.assertEqual(agent.planning_errors, 1)
+        self.assertEqual(agent.step_count, 1)
+
+    def test_interval_replans_after_two_action_steps(self):
+        plan = json.dumps({"goal": "计算", "steps": ["调用计算工具", "给出结果"]})
+        model = ScriptedModel([
+            {"content": plan},
+            {"content": None, "tool_calls": [ToolCall("calc", {"expr": "1+1"}, "c1")]},
+            {"content": None, "tool_calls": [ToolCall("calc", {"expr": "2+2"}, "c2")]},
+            {"content": plan},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "4"}, "c3")]},
+        ])
+        agent = ToolCallingAgent(
+            tools=make_tools(),
+            model=model,
+            max_steps=4,
+            planning_interval=2,
+        )
+        for _ in agent.run_stream("question"):
+            pass
+        self.assertEqual(agent.planning_calls, 2)
+        self.assertEqual(agent.llm_calls, 5)
+        planning_steps = [step for step in agent.memory.steps if hasattr(step, "is_initial")]
+        self.assertEqual(len(planning_steps), 2)
+        self.assertTrue(planning_steps[0].is_initial)
+        self.assertFalse(planning_steps[1].is_initial)
+
+    def test_replan_keeps_chronological_order(self):
+        from app.agent_core.memory import PlanningStep, ActionStep
+        from app.agent_core.types import TaskPlan
+
+        memory = AgentMemory("system")
+        memory.append(TaskStep(task="task"))
+        first = ActionStep(step_number=1)
+        first.model_output_message = ChatMessage(role=MessageRole.ASSISTANT, content="first action")
+        memory.append(first)
+        memory.append(PlanningStep(
+            step_number=2,
+            plan=TaskPlan(goal="updated", steps=["next"]),
+            is_initial=False,
+        ))
+        second = ActionStep(step_number=2)
+        second.model_output_message = ChatMessage(role=MessageRole.ASSISTANT, content="second action")
+        memory.append(second)
+        contents = [message.content or "" for message in memory.to_messages()]
+        first_index = contents.index("first action")
+        plan_index = next(i for i, value in enumerate(contents) if "## 执行计划" in value)
+        second_index = contents.index("second action")
+        self.assertLess(first_index, plan_index)
+        self.assertLess(plan_index, second_index)
+
+    def test_planning_can_be_omitted_from_planner_history(self):
+        memory = AgentMemory("system")
+        memory.append(TaskStep(task="task"))
+        from app.agent_core.memory import PlanningStep
+        from app.agent_core.types import TaskPlan
+
+        memory.append(PlanningStep(
+            step_number=1,
+            plan=TaskPlan(goal="g", steps=["a"]),
+        ))
+        with_plan = memory.to_messages()
+        without_plan = memory.to_messages(include_planning=False, include_system=False)
+        self.assertTrue(any("执行计划" in (message.content or "") for message in with_plan))
+        self.assertFalse(any("执行计划" in (message.content or "") for message in without_plan))
+
+
+class ManagedAgentTest(unittest.TestCase):
+    class FakeChild:
+        step_count = 2
+        llm_calls = 2
+        token_usage = TokenUsage(input_tokens=12, output_tokens=3)
+
+        def run(self, task):
+            from app.agent_core.types import RunResult
+            return RunResult(
+                output="child answer",
+                state="success",
+                steps=[],
+                token_usage=self.token_usage,
+                duration_seconds=0.2,
+                tool_calls=1,
+            )
+
+    def make_tool(self, child=None):
+        from app.agent_core.managed_agents import ManagedAgentTool
+
+        return ManagedAgentTool(
+            name="research_agent",
+            description="research",
+            inputs={"task": {"type": "string", "description": "task"}},
+            required=["task"],
+            agent_factory=lambda: child or self.FakeChild(),
+        )
+
+    def test_child_output_and_stats_are_returned(self):
+        tool = self.make_tool()
+        self.assertEqual(tool.invoke({"task": "research this"}), "child answer")
+        self.assertEqual(tool.stats.calls, 1)
+        self.assertEqual(tool.stats.steps, 2)
+        self.assertEqual(tool.stats.prompt_tokens, 12)
+        self.assertEqual(tool.stats.completion_tokens, 3)
+        self.assertEqual(tool.stats.by_agent["research_agent"]["calls"], 1)
+
+    def test_missing_task_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.make_tool().invoke({})
+
+    def test_child_failure_is_counted_and_raised(self):
+        class BrokenChild:
+            step_count = 1
+            llm_calls = 1
+            token_usage = TokenUsage()
+
+            def run(self, task):
+                raise RuntimeError("boom")
+
+        tool = self.make_tool(BrokenChild())
+        with self.assertRaises(RuntimeError):
+            tool.invoke({"task": "fail"})
+        self.assertEqual(tool.stats.errors, 1)
+        self.assertEqual(tool.stats.calls, 1)
+
+    def test_catalog_has_three_managed_agents_and_no_recursion(self):
+        from app.agent_core.managed_agents import build_managed_agent_tools
+
+        tools = {tool.name: tool for tool in build_managed_agent_tools()}
+        self.assertEqual(
+            set(tools),
+            {"research_agent", "code_analyst", "love_advisor"},
+        )
+        for tool in tools.values():
+            self.assertIn("task", tool.inputs)
+            child = tool.agent_factory()
+            child_tool_names = set(child.tools)
+            self.assertNotIn("research_agent", child_tool_names)
+            self.assertNotIn("code_analyst", child_tool_names)
+            self.assertNotIn("love_advisor", child_tool_names)
+
+
+class ToolTraceTest(unittest.TestCase):
+    def test_code_agent_trace_includes_real_tool_names(self):
+        events = []
+        trace = AgentTrace("code", session_id="s", request_id="r", sink=events.append)
+        model = ScriptedModel([
+            {"content": '```python\nprint(calc(expr="6*7"))\n```'},
+            {"content": '```python\nfinal_answer("42")\n```'},
+        ])
+        agent = CodeAgent(tools=make_tools(), model=model, max_steps=3)
+        agent.trace = trace
+        for _ in agent.run_stream("count"):
+            pass
+        tool_events = [e for e in events if e["event"].startswith("tool_")]
+        self.assertEqual([e["event"] for e in tool_events], ["tool_start", "tool_end"])
+        self.assertEqual(tool_events[0]["tool"], "calc")
+        self.assertEqual(tool_events[1]["tool"], "calc")
+
+    def test_tool_calling_trace_includes_real_tool_names(self):
+        events = []
+        trace = AgentTrace("toolcalling", session_id="s", request_id="r", sink=events.append)
+        model = ScriptedModel([
+            {"content": None, "tool_calls": [ToolCall("calc", {"expr": "6*7"}, "c1")]},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "42"}, "c2")]},
+        ])
+        agent = ToolCallingAgent(tools=make_tools(), model=model, max_steps=3)
+        agent.trace = trace
+        for _ in agent.run_stream("count"):
+            pass
+        tool_events = [e for e in events if e["event"].startswith("tool_")]
+        self.assertEqual([e["event"] for e in tool_events], ["tool_start", "tool_end"])
+        self.assertEqual(tool_events[0]["tool"], "calc")
+
+
+class ParallelToolTest(unittest.TestCase):
+    def test_only_allowlisted_tools_are_parallel_safe(self):
+        specs = {spec.name: spec for spec in make_tools()}
+        for name in ("get_time", "calc", "list_skills", "read_skill"):
+            self.assertTrue(specs[name].parallel_safe, name)
+        for name in ("rag_search", "get_now_weather"):
+            self.assertFalse(specs[name].parallel_safe, name)
+
+        from app.agent_core.managed_agents import build_managed_agent_tools
+        for tool in build_managed_agent_tools():
+            self.assertFalse(tool.parallel_safe, tool.name)
+
+    def test_parallel_batch_preserves_order_and_tracks_metrics(self):
+        import threading
+
+        state = {"active": 0, "max_active": 0}
+        lock = threading.Lock()
+
+        def make_spec(name):
+            def run(value):
+                with lock:
+                    state["active"] += 1
+                    state["max_active"] = max(state["max_active"], state["active"])
+                try:
+                    import time
+                    time.sleep(0.08)
+                    return f"{name}:{value}"
+                finally:
+                    with lock:
+                        state["active"] -= 1
+            return ToolSpec(
+                name=name,
+                description=name,
+                inputs={"value": {"type": "string", "description": "value"}},
+                required=["value"],
+                func=run,
+                parallel_safe=True,
+            )
+
+        tools = [make_spec("safe_a"), make_spec("safe_b")]
+        model = ScriptedModel([
+            {"content": None, "tool_calls": [
+                ToolCall("safe_a", {"value": "a"}, "c1"),
+                ToolCall("safe_b", {"value": "b"}, "c2"),
+            ]},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "done"}, "c3")]},
+        ])
+        agent = ToolCallingAgent(
+            tools=tools,
+            model=model,
+            max_steps=2,
+            parallel_tool_calls=True,
+            max_tool_workers=2,
+        )
+        events = []
+        for item in agent.run_stream("parallel"):
+            if isinstance(item, AgentEvent):
+                events.append(item)
+        self.assertGreaterEqual(state["max_active"], 2)
+        self.assertEqual(agent.parallel_batches, 1)
+        self.assertEqual(agent.tool_call_count, 2)
+        step = next(s for s in agent.memory.steps if isinstance(s, ActionStep))
+        self.assertEqual([r.content for r in step.tool_responses], ["safe_a:a", "safe_b:b"])
+        self.assertTrue(any("并行调用工具 safe_a" in e.text for e in events))
+
+    def test_unsafe_batch_stays_sequential(self):
+        def make_spec(name, safe):
+            return ToolSpec(
+                name=name,
+                description=name,
+                inputs={"value": {"type": "string", "description": "value"}},
+                required=["value"],
+                func=lambda value: f"{name}:{value}",
+                parallel_safe=safe,
+            )
+
+        tools = [make_spec("safe_a", True), make_spec("unsafe_b", False)]
+        model = ScriptedModel([
+            {"content": None, "tool_calls": [
+                ToolCall("safe_a", {"value": "a"}, "c1"),
+                ToolCall("unsafe_b", {"value": "b"}, "c2"),
+            ]},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "done"}, "c3")]},
+        ])
+        agent = ToolCallingAgent(
+            tools=tools,
+            model=model,
+            max_steps=2,
+            parallel_tool_calls=True,
+        )
+        for _ in agent.run_stream("serial"):
+            pass
+        self.assertEqual(agent.parallel_batches, 0)
+        self.assertEqual(agent.tool_call_count, 2)
+
+    def test_parallel_flag_off_makes_no_parallel_batch(self):
+        model = ScriptedModel([
+            {"content": None, "tool_calls": [
+                ToolCall("calc", {"expr": "1+1"}, "c1"),
+                ToolCall("get_time", {}, "c2"),
+            ]},
+            {"content": None, "tool_calls": [ToolCall("final_answer", {"answer": "done"}, "c3")]},
+        ])
+        agent = ToolCallingAgent(tools=make_tools(), model=model, max_steps=2, parallel_tool_calls=False)
+        for _ in agent.run_stream("serial"):
+            pass
+        self.assertEqual(agent.parallel_batches, 0)
