@@ -188,6 +188,10 @@ export const getRagIndexStatus = () => {
   return request.get('/admin/rag/index-status').then(r => r.data)
 }
 
+export const getRagIndexJob = (jobId) => {
+  return request.get('/admin/rag/index-jobs/' + jobId).then(r => r.data)
+}
+
 export const uploadRagDocument = (file, onUploadProgress) => {
   const form = new FormData()
   form.append('file', file)
@@ -320,9 +324,10 @@ export const chatWithLoveApp = (message, sessionId) => {
 }
 
 // AI Super Agent chat (supports session_id for multi-turn and engine routing)
-export const chatWithManus = (message, sessionId, engine = 'react') => {
+export const chatWithManus = (message, sessionId, engine = 'react', planningInterval = 0) => {
   const params = { message, engine }
   if (sessionId) params.session_id = sessionId
+  if (planningInterval) params.planning_interval = planningInterval
   return connectSSE('/ai/manus/chat', params)
 }
 

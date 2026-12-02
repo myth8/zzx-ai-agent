@@ -146,6 +146,24 @@
 
             <div v-if="selectedRun.error_type" class="error-strip">异常类型：{{ selectedRun.error_type }}</div>
 
+            <div v-if="selectedRun.context?.parallel?.batches" class="context-strip parallel-strip">
+              <span>并行工具</span>
+              <b>{{ selectedRun.context.parallel.batches }} 批 · 最大 {{ selectedRun.context.parallel.max_workers }} 线程</b>
+              <small>仅 parallel_safe 工具</small>
+            </div>
+
+            <div v-if="selectedRun.context?.managed_agents?.calls" class="context-strip managed-strip">
+              <span>子 Agent</span>
+              <b>{{ selectedRun.context.managed_agents.calls }} 次 · {{ selectedRun.context.managed_agents.steps }} 步 · {{ formatNumber((selectedRun.context.managed_agents.prompt_tokens || 0) + (selectedRun.context.managed_agents.completion_tokens || 0)) }} token</b>
+              <small>耗时 {{ formatDuration(selectedRun.context.managed_agents.duration_ms) }} · 失败 {{ selectedRun.context.managed_agents.errors || 0 }}</small>
+            </div>
+
+            <div v-if="selectedRun.context?.planning?.calls" class="context-strip planning-strip">
+              <span>规划开销</span>
+              <b>{{ selectedRun.context.planning.calls }} 次 · {{ formatNumber((selectedRun.context.planning.prompt_tokens || 0) + (selectedRun.context.planning.completion_tokens || 0)) }} token</b>
+              <small>{{ selectedRun.context.planning.plan_steps || 0 }} 步计划 · {{ formatDuration(selectedRun.context.planning.duration_ms) }} · 失败 {{ selectedRun.context.planning.errors || 0 }}</small>
+            </div>
+
             <div class="context-strip">
               <span>上下文预算</span>
               <b>{{ selectedRun.context?.chars ?? '-' }} 字符</b>
@@ -219,12 +237,19 @@ const eventNames = {
   run_start: '运行开始',
   llm_end: '模型返回',
   tool_start: '工具开始',
+  tool_end: '工具完成',
   tool_error: '工具失败',
   stream_step: '流式步骤',
   step_end: '步骤结束',
   max_steps_reached: '达到步数上限',
   run_error: '运行失败',
   run_finish: '运行结束',
+  plan_start: '规划开始',
+  plan_end: '规划完成',
+  plan_error: '规划失败',
+  managed_agent_start: '子 Agent 开始',
+  managed_agent_end: '子 Agent 完成',
+  managed_agent_error: '子 Agent 失败',
 }
 
 const engineLabel = (key) => engineNames[key] || key || '-'
@@ -247,13 +272,20 @@ const eventSummary = (event) => {
   switch (event.event_type) {
     case 'run_start': return `最大步数 ${p.max_steps ?? '-'} · 任务 ${p.task_chars ?? '-'} 字符 · 工具 ${p.tools ?? '-'} 个`
     case 'llm_end': return `第 ${p.call ?? '-'} 次模型调用 · 输入 ${p.prompt_tokens ?? 0} · 输出 ${p.completion_tokens ?? 0} · 累计 ${(p.cumulative_prompt_tokens || 0) + (p.cumulative_completion_tokens || 0)} token`
-    case 'tool_start': return `开始调用工具 ${p.tool ?? '-'}`
+    case 'tool_start': return `开始调用工具 ${p.tool ?? '-'}${p.parallel ? '（并行）' : ''}`
+    case 'tool_end': return `工具 ${p.tool ?? '-'} 完成 · ${p.duration_ms ?? 0}ms${p.parallel ? ' · 并行' : ''}`
     case 'tool_error': return `工具 ${p.tool ?? '-'} 失败 · ${p.error_type ?? '-'}`
     case 'stream_step': return `动作 ${(p.actions || []).join('、') || '-'} · 观察 ${p.observations ?? 0} 条 · 耗时 ${p.elapsed_ms ?? 0}ms`
     case 'step_end': return `第 ${p.step ?? '-'} 步 · 耗时 ${p.duration_ms ?? 0}ms · 输入 ${p.prompt_tokens ?? 0} · 输出 ${p.completion_tokens ?? 0} · 工具 ${p.tool_calls ?? 0} 次`
     case 'max_steps_reached': return `达到最大步数 ${p.max_steps ?? '-'}`
     case 'run_error': return `运行异常 ${p.error_type ?? '-'} · 已运行 ${p.elapsed_ms ?? 0}ms`
-    case 'run_finish': return `运行结束 · 状态 ${statusLabel(p.status)} · ${p.steps ?? 0} 步 · ${(p.prompt_tokens || 0) + (p.completion_tokens || 0)} token · ${p.duration_ms ?? 0}ms`
+    case 'run_finish': return `运行结束 · 状态 ${statusLabel(p.status)} · ${p.steps ?? 0} 步 · ${(p.prompt_tokens || 0) + (p.completion_tokens || 0)} token · ${p.duration_ms ?? 0}ms${p.planning_calls ? ` · 规划 ${p.planning_calls} 次` : ''}`
+    case 'plan_start': return `第 ${p.step ?? '-'} 步开始规划 · 间隔 ${p.planning_interval ?? 0} 步 · ${p.is_initial ? '初始计划' : '更新计划'}`
+    case 'plan_end': return `第 ${p.step ?? '-'} 步计划完成 · ${p.plan_steps ?? 0} 步 · 输入 ${p.prompt_tokens ?? 0} · 输出 ${p.completion_tokens ?? 0} · ${p.duration_ms ?? 0}ms`
+    case 'plan_error': return `第 ${p.step ?? '-'} 步规划失败 · ${p.error_type ?? '-'} · ${p.duration_ms ?? 0}ms`
+    case 'managed_agent_start': return `委派给 ${p.managed_agent ?? '-'} · 任务 ${p.task_chars ?? 0} 字符`
+    case 'managed_agent_end': return `${p.managed_agent ?? '-'} 完成 · ${p.steps ?? 0} 步 · ${(p.prompt_tokens || 0) + (p.completion_tokens || 0)} token · ${p.duration_ms ?? 0}ms`
+    case 'managed_agent_error': return `${p.managed_agent ?? '-'} 失败 · ${p.error_type ?? '-'} · ${p.duration_ms ?? 0}ms`
     default: return `事件序号 ${event.seq}`
   }
 }
@@ -437,6 +469,12 @@ onBeforeUnmount(stopTimer)
 .error-strip { margin-top: 12px; padding: 9px 11px; color: #fecdd3; background: rgba(251,113,133,.07); border: 1px solid rgba(251,113,133,.2); border-radius: 8px; font-size: 10px; }
 .context-strip { display: flex; align-items: baseline; gap: 9px; margin-top: 12px; padding: 9px 11px; background: rgba(167,139,250,.045); border: 1px solid rgba(167,139,250,.14); border-radius: 8px; }
 .context-strip span { color: #a997d4; font-size: 9px; font-weight: 700; }.context-strip b { color: #cfc3ef; font-size: 11px; }.context-strip small { color: #756793; font-size: 9px; }
+.planning-strip { background: rgba(103,232,249,.045); border-color: rgba(103,232,249,.14); }
+.planning-strip span { color: #7dd3fc; }.planning-strip b { color: #bae6fd; }.planning-strip small { color: #6b8ea3; }
+.managed-strip { background: rgba(52,211,153,.045); border-color: rgba(52,211,153,.14); }
+.managed-strip span { color: #6ee7b7; }.managed-strip b { color: #a7f3d0; }.managed-strip small { color: #5f8c7e; }
+.parallel-strip { background: rgba(251,191,36,.045); border-color: rgba(251,191,36,.14); }
+.parallel-strip span { color: #fcd34d; }.parallel-strip b { color: #fde68a; }.parallel-strip small { color: #927b45; }
 .timeline-head { display: flex; align-items: baseline; justify-content: space-between; margin: 20px 0 10px; color: #8795ad; font-size: 10px; font-weight: 700; }
 .timeline-head small { color: #5f6c84; font-size: 9px; font-weight: 400; }
 .timeline { display: flex; flex-direction: column; gap: 0; max-height: 520px; overflow: auto; padding-right: 4px; }
