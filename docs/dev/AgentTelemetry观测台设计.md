@@ -115,6 +115,7 @@ AgentTrace(run_id, sink=recorder.record)
   ├─ run_start
   ├─ llm_end
   ├─ tool_start / tool_error
+  ├─ plan_start / plan_end / plan_error
   ├─ step_end / stream_step
   ├─ max_steps_reached
   └─ run_finish / run_error
@@ -239,6 +240,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   └─ 第三列：运行详情
        ├─ 运行元信息
        ├─ 原始问题 / 最终回答
+       ├─ 规划开销（调用次数 / token / 计划步数 / 耗时）
        ├─ 步数 / 工具 / Token / 输入 / 输出 / 耗时
        ├─ 上下文预算
        ├─ 异常类型

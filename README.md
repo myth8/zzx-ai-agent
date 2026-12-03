@@ -42,7 +42,10 @@
 - 共享同一套 `ToolSpec` 工具目录；
 - 共享会话存储、SSE 协议和 `[META]` 指标；
 - 通过 `engine=react|toolcalling|code` 路由切换；
-- 每个引擎拥有独立会话空间，避免不同动作协议污染同一段记忆。
+- 每个引擎拥有独立会话空间，避免不同动作协议污染同一段记忆；
+- ToolCalling / CodeAgent 支持可选 Planning：`planning_interval=0` 关闭，`3` 表示初始规划 + 每 3 个 action step 重规划；默认关闭，实测更适合 ToolCalling 的结构化多方案任务。
+- 支持单层 ManagedAgent：`research_agent`（RAG 调研）、`code_analyst`（代码计算）、`love_advisor`（情感咨询）以工具形式注册给父 Agent。
+- ToolCallingAgent 支持可选的并行安全工具调用：默认关闭，只并行 `get_time`、`calc`、`list_skills`、`read_skill`。
 
 前端入口：
 
@@ -56,11 +59,13 @@
 
 ### 2. RAG 知识库
 
-- Markdown 为知识源，支持 YAML Front Matter 元数据；
+- 支持 Markdown、PDF、Word `.docx`、Excel `.xlsx` 导入，统一转换为 Markdown；
+- 不做图片解析，只提取文本和表格；
 - Chroma 向量召回 + BM25 关键词召回；
 - 加权 RRF 融合 + BGE Cross-Encoder 重排序；
 - 稳定切片 ID、内容指纹、索引版本与一致性检查；
-- 管理员可上传、删除、预览切片、检查并重建索引；
+- 上传后异步重建索引，前端轮询任务状态；
+- 管理员可删除、预览切片、检查并重建索引；
 - 重建期间旧索引继续服务，新索引成功后原子切换。
 
 ### 3. MCP 与工具生态
@@ -247,6 +252,7 @@ GET    /api/session/<session_id>/messages
 ```text
 GET /api/ai/love_app/chat/sse?message=...&session_id=...
 GET /api/ai/manus/chat?message=...&session_id=...&engine=react|toolcalling|code
+    &planning_interval=0|3&parallel_tools=0|1
 ```
 
 ### 管理员
@@ -269,9 +275,12 @@ zzx-ai-agent/
 │   │   │   ├── agents.py          # MultiStepAgent / ToolCallingAgent / CodeAgent
 │   │   │   ├── memory.py          # AgentMemory / 上下文预算
 │   │   │   ├── observability.py   # agent.trace JSON 事件
+│   │   │   ├── planner.py         # 可选规划与降级解析
+│   │   │   ├── managed_agents.py  # 单层子 Agent 工具
 │   │   │   ├── local_python_executor.py
 │   │   │   ├── runner.py          # 引擎构建 + SSE 桥接
-│   │   │   └── prompts/           # 项目化提示词
+│   │   │   └── prompts/           # 项目化提示词与 planner.md
+│   │   ├── rag_import/            # PDF/Word/Excel/Markdown 解析
 │   │   ├── llm/
 │   │   │   ├── agent.py           # LangChain ReAct
 │   │   │   ├── chain.py           # Chain 模式
@@ -336,6 +345,13 @@ python scripts/benchmark_agents.py --runs 3 \
 - [三引擎 Agent 方案设计与性能总结](docs/dev/三引擎Agent方案设计与性能测试总结.md)
 - [Agent 上下文管理与可观测性](docs/dev/Agent上下文管理与可观测性.md)
 - [Agent Telemetry 观测台设计](docs/dev/AgentTelemetry观测台设计.md)
+- [Agent 规划能力功能总结](docs/dev/Agent规划能力功能总结.md)
+- [Agent 规划能力测试计划](docs/dev/Agent规划能力测试计划.md)
+- [Agent 规划能力性能对比报告](docs/dev/Agent规划能力性能对比报告.md)
+- [ManagedAgent 设计与使用](docs/dev/ManagedAgent设计与使用.md)
+- [并行工具调用设计与实现](docs/dev/Parallel工具调用设计与实现.md)
+- [并行工具调用测试计划](docs/dev/Parallel工具调用测试计划.md)
+- [并行工具调用性能测试报告](docs/dev/Parallel工具调用性能测试报告.md)
 - [多引擎 Agent 提交计划](docs/dev/多引擎Agent提交计划.md)
 - [本地开发服务配置](docs/dev/本地开发服务配置.md)
 
