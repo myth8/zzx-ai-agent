@@ -1,19 +1,27 @@
 # 多引擎 Agent 最新提交计划
 
-> 更新时间：2026-11-24  
-> 当前分支：`develop`  
-> 当前 HEAD：`25fa94f feat(agent-core): 新增模型适配器与项目化提示词`
+> 更新时间：2026-12-02
 >
-> 已经提交的 4 个阶段：
+> 当前分支：`develop`
 >
-> - `85154ef chore(config): add multi-engine agent settings and chat types`
-> - `3af92f9 feat(agent-core): add shared types, memory and utilities`
-> - `65d0e85 feat(agent-core): 新增工具抽象与共享工具目录`
-> - `25fa94f feat(agent-core): 新增模型适配器与项目化提示词`
+> 当前 HEAD：`f6b9655 feat(agent): 接入 Planning 循环、开关与规划指标`
 >
-> **注意：`master` 当前落后 `develop` 29 个提交。第一次总 PR 覆盖这 29 个提交；本文后面的阶段用于总 PR 合并后的后续 PR。**  
-> 本文只规划**尚未提交**的代码和文档，并为每个 commit 附上对应的 PR 标题和描述；不做本地合并。  
-> 提交信息统一采用 **英文 type 前缀 + 中文说明**，例如 `feat(agent-core): 新增受限 Python 执行器`。
+> 第一阶段（多引擎 Agent 基础链路）的 12 个提交已完成。
+>
+> **阶段 15、16 已完成**：
+>
+> - `7a56447 feat(agent-core): 新增可选 Planning 基础能力`
+> - `f6b9655 feat(agent): 接入 Planning 循环、开关与规划指标`
+>
+> 后续从**阶段 17**继续。
+>
+> 第二阶段「Planning」剩余阶段 17–22；第三阶段「ManagedAgent」从 23 开始；第四阶段「并行工具」从 29 开始；第五阶段「RAG 多格式导入」从 37 开始。
+>
+> **重要**：阶段 16 提交时是按整文件暂存的，`f6b9655` 已经包含 `agents.py` / `config.py` / `runner.py` / `routes/manus.py` 中部分 ManagedAgent、并行和 RAG 改动。后续阶段只提交仍未跟踪/未提交的剩余文件；必要时用 `git add -p` 精确拆分。
+>
+> 提交信息统一采用 **英文 type 前缀 + 中文说明**；不做本地合并，统一走 PR。
+>
+> 只 add 明确列出的文件，不使用 `git add -A`。
 
 ---
 
@@ -731,10 +739,10 @@ docs: 更新 README 的多引擎与可观测性入口
 
 ## 六、第一次总 PR（master ← develop）
 
-> 注意：`master` 当前落后 `develop` **29 个提交**，不只是最近 4 个 Agent 基础设施提交。  
+> 注意：`master` 当前落后 `develop` **29 个提交**，不只是最近 4 个 Agent 基础设施提交。
 > 第一次总 PR 应覆盖整个 `develop` 相对 `master` 的差异，共 **29 个提交、319 个文件**。
 >
-> 本 PR 只包含**已经提交**到 `develop` 的内容。  
+> 本 PR 只包含**已经提交**到 `develop` 的内容。
 > 尚未提交的 13 个阶段（MultiStepAgent 主循环、三引擎路由、Telemetry、管理员观测台、前端引擎页等）不在本 PR 内，后续按阶段提交。
 
 **PR 标题**
@@ -840,7 +848,1198 @@ feat: 合并 develop 阶段性成果与多引擎 Agent 基础设施
 
 ### 如果仍然想拆成多个 PR
 
-当前 29 个提交已经在同一条 `develop` 上。  
+当前 29 个提交已经在同一条 `develop` 上。
 如果一定要拆 PR，只能从 `master` 新建分支并 cherry-pick 对应提交，否则后一个 PR 会包含前一个 PR 的提交。
 
 但既然你计划先做一次总 PR，建议直接使用上面的总 PR 文案，不再拆分这 29 个历史提交。
+
+
+---
+
+# 第二阶段：Planning 功能提交计划
+
+> 起点：`846eb60`
+>
+> 目标：把可选的 `planning_interval=0/3` 能力、前后端开关、测试、benchmark 和文档拆成可审阅的提交。
+>
+> 共 8 个阶段（阶段 15–22），继续使用英文 type + 中文说明，不走本地 merge。
+
+## 阶段 15：Planning 基础能力（已完成 ✅）
+
+> 已完成：`7a56447 feat(agent-core): 新增可选 Planning 基础能力`。以下命令仅作历史记录，不要重复执行。
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/planner.py \
+        zzx-ai-agent-backend/app/agent_core/prompts/planner.md \
+        zzx-ai-agent-backend/app/agent_core/types.py \
+        zzx-ai-agent-backend/app/agent_core/memory.py
+
+git diff --cached --check
+git commit -m "feat(agent-core): 新增可选 Planning 基础能力"
+```
+
+**PR 标题**
+
+```text
+feat(agent-core): 新增可选 Planning 基础能力
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 TaskPlan 与 PlanningStep。
+- 新增 TaskPlanner、planner.md 和 JSON/列表降级解析。
+- 计划按时间顺序写入 AgentMemory，上下文压缩时保留计划。
+
+## 验证
+- `python -m py_compile app/agent_core/planner.py`
+- 后续阶段补充单元测试。
+```
+
+## 阶段 16：Planning 循环、开关与指标（已完成 ✅）
+
+> 已完成：`f6b9655 feat(agent): 接入 Planning 循环、开关与规划指标`。以下命令仅作历史记录，不要重复执行。
+>
+> 注意：该提交按整文件暂存，已包含部分后续 ManagedAgent / 并行 / RAG 共享文件改动。
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/agents.py \
+        zzx-ai-agent-backend/app/agent_core/observability.py \
+        zzx-ai-agent-backend/app/config.py \
+        zzx-ai-agent-backend/.env.example \
+        zzx-ai-agent-backend/app/agent_core/runner.py \
+        zzx-ai-agent-backend/app/routes/manus.py
+
+git diff --cached --check
+git commit -m "feat(agent): 接入 Planning 循环、开关与规划指标"
+```
+
+**PR 标题**
+
+```text
+feat(agent): 接入 Planning 循环、开关与规划指标
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- MultiStepAgent 接入 planning_interval。
+- 新增 MULTISTEP_PLANNING_INTERVAL/MAX_STEPS 配置。
+- 支持请求级 planning_interval 参数。
+- 新增 planning_calls/tokens/duration/plan_steps/planning_errors 指标。
+- 新增 plan_start/plan_end/plan_error Trace 事件。
+
+## 验证
+- planning_interval=0 不增加模型调用。
+- planning_interval=3 在第 1、4、7… 步前规划。
+- 规划失败自动降级。
+```
+
+## 提交前重新核对共享文件
+
+阶段 16 之后，以下文件可能已经部分提交：
+
+```text
+app/agent_core/agents.py
+app/config.py
+app/agent_core/runner.py
+app/routes/manus.py
+.env.example
+```
+
+继续执行阶段 23、24、29、30、38 前先运行：
+
+```bash
+git status --short
+git show --stat f6b9655
+```
+
+只 add 仍然未提交的剩余改动；不要把已经提交的内容重复加入。
+如果同一文件里还有后续功能改动，使用：
+
+```bash
+git add -p <file>
+```
+
+---
+
+## 阶段 17：Planning 测试
+
+```bash
+git add zzx-ai-agent-backend/tests/test_agent_core.py
+
+git diff --cached --check
+git commit -m "test(agent-core): 补充 Planning 触发、降级与指标测试"
+```
+
+**PR 标题**
+
+```text
+test(agent-core): 补充 Planning 触发、降级与指标测试
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 覆盖 JSON、代码块 JSON、列表降级和空计划。
+- 覆盖关闭规划、初始规划、周期重规划。
+- 覆盖计划失败降级、Memory 顺序和 META 字段。
+- 新增 planning_interval 参数校验测试。
+
+## 验证
+- `python -m unittest tests.test_agent_core -v`
+- 全量测试 72 个通过，3 个 MySQL 集成测试跳过。
+```
+
+## 阶段 18：前端 Planning 开关与观测展示
+
+```bash
+git add zzx-ai-agent-frontend/src/api/index.js \
+        zzx-ai-agent-frontend/src/views/SuperAgent.vue \
+        zzx-ai-agent-frontend/src/views/TelemetryAdmin.vue
+
+git diff --cached --check
+git commit -m "feat(frontend): 增加 Planning 开关与观测展示"
+```
+
+**PR 标题**
+
+```text
+feat(frontend): 增加 Planning 开关与观测展示
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- ToolCalling/CodeAgent 工具栏增加「规划」开关。
+- 开启时携带 planning_interval=3。
+- 对话统计条展示规划步数和次数。
+- 观测台展示规划开销与 plan_start/plan_end/plan_error 事件。
+
+## 验证
+- `npm run build`
+- ReAct 隐藏规划开关，MultiStep 引擎正常显示。
+```
+
+## 阶段 19：Planning Benchmark 支持
+
+```bash
+git add zzx-ai-agent-backend/scripts/benchmark_agents.py
+
+git diff --cached --check
+git commit -m "chore(benchmark): 增加 Planning 对比任务与开关"
+```
+
+**PR 标题**
+
+```text
+chore(benchmark): 增加 Planning 对比任务与开关
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 增加 --planning-interval 参数。
+- 增加 5 个长任务及其成功检查。
+- 输出 llm_calls、planning_calls、planning_tokens、plan_steps。
+- 增加 planning 相关 summary 中位数。
+
+## 验证
+- 单任务 planning 烟测通过。
+- 144 次对比实验可复现。
+```
+
+## 阶段 20：Planning 原始数据
+
+```bash
+git add docs/dev/planning-benchmark-off.json \
+        docs/dev/planning-benchmark-on.json \
+        docs/dev/planning-long-off.json \
+        docs/dev/planning-long-on.json
+
+git diff --cached --check
+git commit -m "chore(benchmark): 保存 Planning 对比原始数据"
+```
+
+**PR 标题**
+
+```text
+chore(benchmark): 保存 Planning 对比原始数据
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 保存短任务 planning off/on 原始结果。
+- 保存长任务 planning off/on 原始结果。
+- 共 144 次运行，供报告和复现使用。
+
+## 验证
+- 四个 JSON 均可被 `json.load` 解析。
+- 元数据包含 planning_interval。
+```
+
+## 阶段 21：Planning 文档与 README
+
+```bash
+git add "docs/dev/Agent规划能力功能总结.md" \
+        "docs/dev/Agent规划能力测试计划.md" \
+        "docs/dev/Agent规划能力性能对比报告.md" \
+        "docs/dev/AgentTelemetry观测台设计.md" \
+        "docs/文档索引.md" \
+        README.md
+
+git diff --cached --check
+git commit -m "docs: 新增 Planning 功能、测试与性能报告"
+```
+
+**PR 标题**
+
+```text
+docs: 新增 Planning 功能、测试与性能报告
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 Planning 功能总结、测试计划和 144 次性能对比报告。
+- 补充规划事件、指标口径和长任务场景。
+- README 和文档索引增加 Planning 入口。
+- 明确当前默认关闭、CodeAgent 暂不推荐的结论。
+
+## 验证
+- Markdown 链接存在。
+- 文档内无 Mermaid，统一使用 text 流程图。
+```
+
+## 阶段 22：更新提交计划
+
+```bash
+git add "docs/dev/多引擎Agent提交计划.md"
+
+git diff --cached --check
+git commit -m "docs: 更新多引擎 Agent 提交计划"
+```
+
+**PR 标题**
+
+```text
+docs: 更新多引擎 Agent 提交计划
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 记录第一阶段 12 个提交已完成。
+- 新增第二阶段 Planning 的 8 个阶段。
+- 补充每阶段 add/commit 命令和 PR 文案。
+
+## 验证
+- 只包含提交计划文档。
+```
+
+---
+
+## 第二阶段提交信息汇总
+
+```text
+feat(agent-core): 新增可选 Planning 基础能力
+feat(agent): 接入 Planning 循环、开关与规划指标
+test(agent-core): 补充 Planning 触发、降级与指标测试
+feat(frontend): 增加 Planning 开关与观测展示
+chore(benchmark): 增加 Planning 对比任务与开关
+chore(benchmark): 保存 Planning 对比原始数据
+docs: 新增 Planning 功能、测试与性能报告
+docs: 更新多引擎 Agent 提交计划
+```
+
+## 推送与 PR
+
+每个阶段 commit 后：
+
+```bash
+git push origin develop
+```
+
+创建 PR 时：
+
+```text
+base: master
+head: develop
+```
+
+每个阶段已附带 PR 标题和描述。若每个 commit 单独发 PR，先合并当前 PR 后再继续下一个，避免后一个 PR 包含前一个提交。
+
+> 当前 `develop` 已包含第一阶段和 Planning 改动；PR 的实际 diff 会随合并状态变化，以 GitHub 页面为准。
+
+
+---
+
+# 第三阶段：ManagedAgent 与工具可观测性
+
+> 起点：`846eb60`
+> 前置：阶段 15–22 的 Planning 改动。
+> 说明：ManagedAgent 与 Planning 改到了同一批文件（`agents.py`、`config.py`、`runner.py`、`tests`、前端和 README）。如果严格按功能拆分，提交共享文件时需要用 `git add -p` 选择 hunk；下面的命令按“文件边界”给出，直接 add 文件会把同文件里的 Planning 改动一起提交。
+
+## 阶段 23：ManagedAgent 工具目录
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/managed_agents.py \
+        zzx-ai-agent-backend/app/agent_core/__init__.py
+
+git diff --cached --check
+git commit -m "feat(agent-core): 新增 ManagedAgent 工具目录"
+```
+
+**PR 标题**
+
+```text
+feat(agent-core): 新增 ManagedAgent 工具目录
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 ManagedAgentTool 与 ManagedAgentStats。
+- 注册 research_agent、code_analyst、love_advisor 三个单层子 Agent。
+- 子 Agent 使用独立实例、独立 Memory 和普通工具集，不注册 ManagedAgent。
+
+## 验证
+- `python -m py_compile app/agent_core/managed_agents.py`
+- 子 Agent 工具集不包含 ManagedAgent，验证无递归。
+```
+
+## 阶段 24：ManagedAgent 指标与工具 Trace
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/agents.py \
+        zzx-ai-agent-backend/app/agent_core/observability.py \
+        zzx-ai-agent-backend/app/agent_core/runner.py \
+        zzx-ai-agent-backend/app/config.py \
+        zzx-ai-agent-backend/.env.example \
+        zzx-ai-agent-backend/app/routes/manus.py
+
+git diff --cached --check
+git commit -m "feat(agent): 接入 ManagedAgent 指标与工具 Trace"
+```
+
+**PR 标题**
+
+```text
+feat(agent): 接入 ManagedAgent 指标与工具 Trace
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 父 Agent 汇总子 Agent 的 calls/steps/llm_calls/tokens/duration。
+- META 增加 managed_agent_* 和 total_* 字段。
+- 新增 managed_agent_start/end/error Trace。
+- MultiStepAgent 新增 tool_start/tool_end/tool_error，记录真实工具名。
+
+## 验证
+- 父 Agent 的 tool_calls 仍只计顶层工具。
+- 子 Agent 成本计入 managed_agent_* 和 total_*。
+```
+
+## 阶段 25：ManagedAgent 与工具 Trace 测试
+
+```bash
+git add zzx-ai-agent-backend/tests/test_agent_core.py
+
+git diff --cached --check
+git commit -m "test(agent-core): 补充 ManagedAgent 与工具 Trace 测试"
+```
+
+**PR 标题**
+
+```text
+test(agent-core): 补充 ManagedAgent 与工具 Trace 测试
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 覆盖子 Agent 输出、统计、缺失 task 和失败路径。
+- 覆盖三个子 Agent 目录与无递归约束。
+- 覆盖 CodeAgent/ToolCallingAgent 的真实工具名 Trace。
+- 覆盖 META 中 managed_agent_* 与 total_* 字段。
+
+## 验证
+- `python -m unittest tests.test_agent_core -v`
+- 全量测试 91 个通过，3 个 MySQL 集成测试跳过。
+```
+
+## 阶段 26：常驻指标与子 Agent 前端展示
+
+```bash
+git add zzx-ai-agent-frontend/src/components/ChatRoom.vue \
+        zzx-ai-agent-frontend/src/views/SuperAgent.vue \
+        zzx-ai-agent-frontend/src/views/TelemetryAdmin.vue
+
+git diff --cached --check
+git commit -m "feat(frontend): 常驻展示运行指标与子 Agent"
+```
+
+**PR 标题**
+
+```text
+feat(frontend): 常驻展示运行指标与子 Agent
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 将步数/工具/Token/耗时移到 ChatRoom 顶部工具栏，滚动时常驻。
+- 统计条增加规划、子 Agent 信息。
+- 观测台显示子 Agent 开销和 tool_start/tool_end/tool_error 事件。
+
+## 验证
+- `npm run build`
+- 长对话滚动后统计条仍可见。
+```
+
+## 阶段 27：ManagedAgent 文档
+
+```bash
+git add "docs/dev/ManagedAgent设计与使用.md" \
+        "docs/文档索引.md" \
+        README.md
+
+git diff --cached --check
+git commit -m "docs: 新增 ManagedAgent 设计与使用文档"
+```
+
+**PR 标题**
+
+```text
+docs: 新增 ManagedAgent 设计与使用文档
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 ManagedAgent 目标、单层边界、整体流程图和递归隔离图。
+- 补充三个子 Agent、配置、指标、测试提示词和已知限制。
+- README 与文档索引增加入口。
+
+## 验证
+- 流程图使用 text 代码块，不使用 Mermaid。
+- Markdown 链接存在。
+```
+
+## 阶段 28：更新提交计划
+
+```bash
+git add "docs/dev/多引擎Agent提交计划.md"
+
+git diff --cached --check
+git commit -m "docs: 更新多引擎 Agent 提交计划"
+```
+
+**PR 标题**
+
+```text
+docs: 更新多引擎 Agent 提交计划
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 记录 Planning 阶段之后的 ManagedAgent 工作。
+- 增加 ManagedAgent、工具 Trace、常驻指标和文档阶段。
+
+## 验证
+- 仅更新提交计划文档。
+```
+
+---
+
+## 第三阶段提交信息汇总
+
+```text
+feat(agent-core): 新增 ManagedAgent 工具目录
+feat(agent): 接入 ManagedAgent 指标与工具 Trace
+test(agent-core): 补充 ManagedAgent 与工具 Trace 测试
+feat(frontend): 常驻展示运行指标与子 Agent
+docs: 新增 ManagedAgent 设计与使用文档
+docs: 更新多引擎 Agent 提交计划
+```
+
+## 共享文件提示
+
+严格按阶段拆 hunk 时，重点处理：
+
+```text
+zzx-ai-agent-backend/app/agent_core/agents.py
+zzx-ai-agent-backend/app/agent_core/config.py
+zzx-ai-agent-backend/app/agent_core/runner.py
+zzx-ai-agent-backend/tests/test_agent_core.py
+zzx-ai-agent-frontend/src/views/SuperAgent.vue
+zzx-ai-agent-frontend/src/views/TelemetryAdmin.vue
+README.md
+```
+
+这些文件同时包含 Planning 和 ManagedAgent 改动：
+
+```bash
+git add -p <file>
+```
+
+如果不想拆 hunk，可以把共享文件合并到阶段 16/17/18/21，只把 `managed_agents.py`、ManagedAgent 文档和工具 Trace 事件单独提交。
+
+
+---
+
+# 第四阶段：并行安全工具调用
+
+> 起点：`846eb60`
+> 前置：阶段 15–22 Planning、阶段 23–28 ManagedAgent。
+> 说明：并行功能与 Planning/ManagedAgent 共享 `config.py`、`agents.py`、`runner.py`、`routes/manus.py`、前端和 README。严格按功能拆分时，共享文件需要用 `git add -p` 选择 hunk。
+
+## 阶段 29：并行安全工具能力与配置
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/tools.py \
+        zzx-ai-agent-backend/app/config.py \
+        zzx-ai-agent-backend/.env.example
+
+git diff --cached --check
+git commit -m "feat(agent-core): 新增并行安全工具能力与配置"
+```
+
+**PR 标题**
+
+```text
+feat(agent-core): 新增并行安全工具能力与配置
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- ToolSpec 增加 parallel_safe，默认 False。
+- 标记 get_time、calc、list_skills、read_skill 为安全工具。
+- 增加 MULTISTEP_PARALLEL_TOOL_CALLS 和 MULTISTEP_MAX_TOOL_WORKERS。
+- RAG、MCP、ManagedAgent、final_answer 保持非并行安全。
+
+## 验证
+- `python -m py_compile app/agent_core/tools.py app/config.py`
+- 白名单工具与预期一致。
+```
+
+## 阶段 30：ToolCallingAgent 并行执行
+
+```bash
+git add zzx-ai-agent-backend/app/agent_core/agents.py \
+        zzx-ai-agent-backend/app/agent_core/runner.py \
+        zzx-ai-agent-backend/app/routes/manus.py
+
+git diff --cached --check
+git commit -m "feat(agent): ToolCallingAgent 支持并行安全工具调用"
+```
+
+**PR 标题**
+
+```text
+feat(agent): ToolCallingAgent 支持并行安全工具调用
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 多工具 batch 使用 ThreadPoolExecutor 并行执行。
+- 只有全部工具 parallel_safe 才并行。
+- 结果按原始 tool_call 顺序写回 Memory。
+- 新增 parallel_tools 请求参数。
+- META 增加 parallel_tool_calls、parallel_batches。
+- CodeAgent 强制串行。
+
+## 验证
+- parallel_tools=0 时行为不变。
+- parallel_tools=1 时安全工具产生并行 batch。
+- 不安全 batch 自动串行。
+```
+
+## 阶段 31：并行工具测试
+
+```bash
+git add zzx-ai-agent-backend/tests/test_agent_core.py
+
+git diff --cached --check
+git commit -m "test(agent-core): 补充并行工具调用测试"
+```
+
+**PR 标题**
+
+```text
+test(agent-core): 补充并行工具调用测试
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 覆盖 parallel_safe 白名单。
+- 覆盖安全工具并发执行、结果顺序和并行指标。
+- 覆盖不安全 batch 回退串行。
+- 覆盖开关关闭、单工具和 CodeAgent 不并行。
+- 覆盖并行参数校验。
+
+## 验证
+- `python -m unittest tests.test_agent_core -v`
+- 全量测试通过。
+```
+
+## 阶段 32：前端并行指标展示
+
+```bash
+git add zzx-ai-agent-frontend/src/components/ChatRoom.vue \
+        zzx-ai-agent-frontend/src/views/SuperAgent.vue \
+        zzx-ai-agent-frontend/src/views/TelemetryAdmin.vue
+
+git diff --cached --check
+git commit -m "feat(frontend): 展示并行工具调用指标"
+```
+
+**PR 标题**
+
+```text
+feat(frontend): 展示并行工具调用指标
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 聊天窗口顶部常驻显示并行 batch 数。
+- 观测台显示 parallel_batches 和 parallel_safe 工具事件。
+- tool_start/tool_end 事件显示“并行”标记。
+
+## 验证
+- `npm run build`
+- 旧 run 没有 parallel 字段时不报错。
+```
+
+## 阶段 33：并行对比 Benchmark
+
+```bash
+git add zzx-ai-agent-backend/scripts/benchmark_agents.py
+
+git diff --cached --check
+git commit -m "chore(benchmark): 增加串行并行对比任务"
+```
+
+**PR 标题**
+
+```text
+chore(benchmark): 增加串行并行对比任务
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 增加 parallel_safe_pair 任务（get_time + calc）。
+- 增加 --parallel-tools 和 --include-parallel 参数。
+- 输出 parallel_tool_calls、parallel_batches。
+- 增加并行批次 summary 中位数。
+
+## 验证
+- 单次串行/并行烟测通过。
+- multi_tool 因天气工具不安全保持串行。
+```
+
+## 阶段 34：并行对比原始数据
+
+```bash
+git add docs/dev/parallel-benchmark-off.json \
+        docs/dev/parallel-benchmark-on.json
+
+git diff --cached --check
+git commit -m "chore(benchmark): 保存串行并行对比原始数据"
+```
+
+**PR 标题**
+
+```text
+chore(benchmark): 保存串行并行对比原始数据
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 保存 parallel_safe_pair 与 multi_tool 的串行/并行结果。
+- 每个任务 3 次重复，共 12 次运行。
+
+## 验证
+- 两个 JSON 均可被 json.load 解析。
+- 元数据包含 parallel_tools。
+```
+
+## 阶段 35：并行工具文档
+
+```bash
+git add "docs/dev/Parallel工具调用设计与实现.md" \
+        "docs/dev/Parallel工具调用测试计划.md" \
+        "docs/dev/Parallel工具调用性能测试报告.md" \
+        "docs/文档索引.md" \
+        README.md
+
+git diff --cached --check
+git commit -m "docs: 新增并行工具调用设计、测试与性能报告"
+```
+
+**PR 标题**
+
+```text
+docs: 新增并行工具调用设计、测试与性能报告
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增并行工具调用设计、流程图和 smolagents 对比。
+- 新增测试计划和串行/并行性能报告。
+- README 和文档索引增加入口。
+- 明确默认关闭、安全白名单和 CodeAgent/ManagedAgent 串行边界。
+
+## 验证
+- Markdown 链接存在。
+- 流程图使用 text 代码块，不使用 Mermaid。
+```
+
+## 阶段 36：更新提交计划
+
+```bash
+git add "docs/dev/多引擎Agent提交计划.md"
+
+git diff --cached --check
+git commit -m "docs: 更新多引擎 Agent 提交计划"
+```
+
+**PR 标题**
+
+```text
+docs: 更新多引擎 Agent 提交计划
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 记录 Planning、ManagedAgent 之后的并行工具调用工作。
+- 增加并行能力、测试、前端、benchmark 和文档阶段。
+
+## 验证
+- 仅更新提交计划文档。
+```
+
+---
+
+## 第四阶段提交信息汇总
+
+```text
+feat(agent-core): 新增并行安全工具能力与配置
+feat(agent): ToolCallingAgent 支持并行安全工具调用
+test(agent-core): 补充并行工具调用测试
+feat(frontend): 展示并行工具调用指标
+chore(benchmark): 增加串行并行对比任务
+chore(benchmark): 保存串行并行对比原始数据
+docs: 新增并行工具调用设计、测试与性能报告
+docs: 更新多引擎 Agent 提交计划
+```
+
+## 共享文件提示
+
+并行功能与 Planning/ManagedAgent 共享以下文件：
+
+```text
+zzx-ai-agent-backend/app/config.py
+zzx-ai-agent-backend/app/agent_core/agents.py
+zzx-ai-agent-backend/app/agent_core/runner.py
+zzx-ai-agent-backend/app/routes/manus.py
+zzx-ai-agent-backend/tests/test_agent_core.py
+zzx-ai-agent-frontend/src/views/SuperAgent.vue
+zzx-ai-agent-frontend/src/views/TelemetryAdmin.vue
+README.md
+```
+
+严格拆分时：
+
+```bash
+git add -p <file>
+```
+
+如果不拆 hunk，可以把共享文件合并到 Planning/ManagedAgent 对应阶段，只单独提交 `tools.py` 白名单、benchmark 数据、并行文档和前端展示。
+
+
+---
+
+# 第五阶段：RAG 多格式导入与异步索引
+
+> 起点：`846eb60`
+> 前置：阶段 15–36 的 Planning、ManagedAgent、并行工具与文档。
+> 边界：支持 `.md/.pdf/.docx/.xlsx`；不解析图片；不支持 `.doc/.xls`；继续使用 Chroma + BM25；上传后异步重建索引。
+
+## 阶段 37：多格式解析器
+
+```bash
+git add zzx-ai-agent-backend/app/rag_import \
+        zzx-ai-agent-backend/requirements.txt
+
+git diff --cached --check
+git commit -m "feat(rag): 新增多格式文档解析器"
+```
+
+**PR 标题**
+
+```text
+feat(rag): 新增多格式文档解析器
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 Markdown/PDF/DOCX/XLSX 解析器。
+- 统一输出 Markdown，保留 Front Matter。
+- 只提取文本和表格，不解析图片。
+- 增加扩展名、MIME、PDF magic、OOXML zip 结构校验。
+- 增加 pymupdf、python-docx、openpyxl 依赖。
+
+## 验证
+- `python -m unittest tests.test_rag_import -v`
+- Markdown/PDF/DOCX/XLSX 样例均可解析。
+```
+
+## 阶段 38：源文件元数据与异步索引
+
+```bash
+git add zzx-ai-agent-backend/app/rag_documents.py \
+        zzx-ai-agent-backend/app/routes/rag_admin.py \
+        zzx-ai-agent-backend/app/config.py \
+        zzx-ai-agent-backend/.env.example \
+        zzx-ai-agent-backend/migrations/versions/20261201_0005_rag_import_sources.py
+
+git diff --cached --check
+git commit -m "feat(rag): 增加导入元数据与异步索引任务"
+```
+
+**PR 标题**
+
+```text
+feat(rag): 增加导入元数据与异步索引任务
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- rag_documents 增加 source_type/source_filename/source_sha256/parser 等字段。
+- 上传后返回 202 和 index_job，后台单 worker 串行重建索引。
+- 新增 index-jobs 状态查询接口。
+- 后台失败时将文档标记 failed，保留 Markdown 供重试。
+- 当前仍使用 Chroma，不切换 PostgreSQL + pgvector。
+
+## 验证
+- `alembic upgrade head`
+- 上传 DOCX 后 job 从 running 到 succeeded。
+- 索引状态达到 UP_TO_DATE。
+```
+
+## 阶段 39：RAG 导入测试
+
+```bash
+git add zzx-ai-agent-backend/tests/test_rag_import.py \
+        zzx-ai-agent-backend/tests/test_rag_management.py
+
+git diff --cached --check
+git commit -m "test(rag): 补充多格式解析与异步导入测试"
+```
+
+**PR 标题**
+
+```text
+test(rag): 补充多格式解析与异步导入测试
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 覆盖 Markdown/PDF/DOCX/XLSX 解析。
+- 覆盖损坏文件、Office magic 和异步上传 job。
+- 保留原 Markdown 上传同步兼容测试。
+- 覆盖异步任务返回 202 和 queued 状态。
+
+## 验证
+- `python -m unittest discover -s tests`
+- 91 个测试通过，3 个 MySQL 集成测试跳过。
+```
+
+## 阶段 40：前端多格式导入与删除弹窗
+
+```bash
+git add zzx-ai-agent-frontend/src/api/index.js \
+        zzx-ai-agent-frontend/src/views/RagAdmin.vue
+
+git diff --cached --check
+git commit -m "feat(frontend): 支持多格式导入与异步索引状态"
+```
+
+**PR 标题**
+
+```text
+feat(frontend): 支持多格式导入与异步索引状态
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- RAG 管理页支持 .md/.pdf/.docx/.xlsx。
+- 上传进度增加解析转换和后台索引阶段。
+- 轮询 index-jobs 并在成功后刷新文档和索引状态。
+- 显示来源徽标和转换警告。
+- 删除确认改为自定义弹窗，包含文档信息、影响说明和删除中状态。
+
+## 验证
+- `npm run build`
+- Markdown 上传、DOCX 异步导入和删除弹窗手动验证。
+```
+
+## 阶段 41：RAG 导入文档与测试样例
+
+```bash
+git add "docs/dev/RAG多格式导入设计.md" \
+        "docs/examples/rag-import-samples" \
+        "docs/文档索引.md" \
+        README.md
+
+git diff --cached --check
+git commit -m "docs: 新增 RAG 多格式导入设计与测试样例"
+```
+
+**PR 标题**
+
+```text
+docs: 新增 RAG 多格式导入设计与测试样例
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 新增 Markdown 规范、切片逻辑和 WeKnora 分层借鉴分析。
+- 记录异步索引、无图片、Chroma 边界。
+- 增加 Markdown/PDF/DOCX/XLSX 测试样例和说明。
+- README 和文档索引增加入口。
+
+## 验证
+- 样例均通过 parser 和 split_markdown_text。
+- Markdown 链接存在。
+```
+
+## 阶段 42：更新提交计划
+
+```bash
+git add "docs/dev/多引擎Agent提交计划.md"
+
+git diff --cached --check
+git commit -m "docs: 更新多引擎 Agent 提交计划"
+```
+
+**PR 标题**
+
+```text
+docs: 更新多引擎 Agent 提交计划
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 记录第四阶段并行工具之后的 RAG 多格式导入工作。
+- 增加解析器、异步索引、测试、前端和文档阶段。
+
+## 验证
+- 仅更新提交计划文档。
+```
+
+---
+
+## 第五阶段提交信息汇总
+
+```text
+feat(rag): 新增多格式文档解析器
+feat(rag): 增加导入元数据与异步索引任务
+test(rag): 补充多格式解析与异步导入测试
+feat(frontend): 支持多格式导入与异步索引状态
+docs: 新增 RAG 多格式导入设计与测试样例
+docs: 更新多引擎 Agent 提交计划
+```
+
+## 第六阶段提交信息汇总
+
+```text
+feat(rag): 优化中文 BM25 与混合检索
+docs: 保存 RAG 检索评测与优化结果
+docs: 新增 RAG 检索优化全记录与简历要点
+```
+
+## 共享文件提示
+
+`RagAdmin.vue` 同时包含：
+
+- 多格式上传；
+- 异步索引轮询；
+- 删除确认弹窗。
+
+若要把删除弹窗拆成单独 commit，需要：
+
+```bash
+git add -p zzx-ai-agent-frontend/src/views/RagAdmin.vue
+```
+
+当前计划按一个前端提交处理，避免 hunk 过于零碎。
+
+`config.py`、`.env.example` 也同时包含 Planning/ManagedAgent/并行/RAG 配置，严格拆分时同样需要 `git add -p`。
+
+
+---
+
+# 第六阶段：RAG 检索评测与优化
+
+> 起点：RAG 多格式导入完成后
+> 目标：用 36 条 query 建立可重复评测，修复 BM25 中文、RRF 截断、元数据硬过滤和 Reranker 候选问题，使混合检索优于纯向量基线。
+
+## 阶段 43：中文 BM25 与混合检索优化
+
+```bash
+git add zzx-ai-agent-backend/app/llm/rag.py \
+        zzx-ai-agent-backend/app/config.py \
+        zzx-ai-agent-backend/.env.example \
+        zzx-ai-agent-backend/scripts/evaluate_rag.py \
+        zzx-ai-agent-backend/tests/test_rag_management.py \
+        "docs/dev/rag-eval-dataset.json"
+
+git diff --cached --check
+git commit -m "feat(rag): 优化中文 BM25 与混合检索"
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- BM25 改为中文字符 n-gram tokenizer。
+- Fusion Top K 扩大到 10，使用 chunk_id 去重。
+- RRF 权重配置化，默认 0.4/0.6。
+- 元数据过滤候选不足时回退全库。
+- Reranker 候选数配置为 8，并支持预热。
+- 新增 RAG 检索评测脚本和 36 条 query 数据集。
+- 增加 tokenizer 与元数据回退测试。
+
+## 验证
+- 混合检索 Recall@5 0.875，高于纯向量 0.856。
+- 后端 93 个测试通过。
+```
+
+## 阶段 44：RAG 评测报告与优化文档
+
+```bash
+git add "docs/dev/RAG检索测试计划.md" \
+        "docs/dev/RAG检索评测报告.md" \
+        "docs/dev/RAG检索优化方案.md" \
+        "docs/dev/RAG检索优化结果.md" \
+        docs/dev/rag-eval-result.json \
+        docs/dev/rag-eval-result.md \
+        docs/dev/rag-eval-final.json \
+        docs/dev/rag-eval-final.md \
+        docs/dev/rag-eval-v*.json \
+        docs/dev/rag-eval-v*.md \
+        "docs/文档索引.md" \
+        README.md \
+        "docs/dev/多引擎Agent提交计划.md"
+
+git diff --cached --check
+git commit -m "docs: 保存 RAG 检索评测与优化结果"
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 保存基线、各阶段实验和最终混合检索结果。
+- 记录 BM25/RRF/元数据/Reranker 的对照结论。
+- 更新 README 和文档索引。
+
+## 验证
+- 最终结果：Recall@5 0.875，nDCG@5 0.882。
+- 所有结果 JSON 可由 evaluate_rag.py 复现。
+```
+
+## 阶段 45：RAG 优化全记录与简历要点
+
+```bash
+git add "docs/dev/RAG检索优化全记录.md" \
+        "docs/dev/RAG项目简历要点.md" \
+        "docs/dev/多引擎Agent提交计划.md" \
+        "docs/文档索引.md" \
+        README.md
+
+git diff --cached --check
+git commit -m "docs: 新增 RAG 检索优化全记录与简历要点"
+```
+
+**PR 标题**
+
+```text
+docs: 新增 RAG 检索优化全记录与简历要点
+```
+
+**PR 描述**
+
+```markdown
+## 变更内容
+- 汇总从基线诊断到 P0–P2 优化的完整过程。
+- 记录最终 Recall@5 0.875、nDCG@5 0.882 的实验结果。
+- 增加简历 bullet、项目亮点和面试口述版本。
+- 更新文档索引和 README。
+
+## 验证
+- 文档内容与 rag-eval-final.json 一致。
+- 不改代码。
+```
+
+---
+
+## 第六阶段验证摘要
+
+```text
+基线混合链路 Recall@5：0.6477
+最终混合链路 Recall@5：0.8750
+纯向量基线 Recall@5：0.8561
+
+最终 nDCG@5：0.8819
+同轮纯向量 nDCG@5：0.8311
+
+后端测试：93 passed，3 skipped
+```
