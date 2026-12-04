@@ -180,6 +180,13 @@ class BaseConfig:
     RAG_MAX_XLSX_SHEETS = max(1, _env_int("RAG_MAX_XLSX_SHEETS", 20))
     RAG_MAX_XLSX_ROWS = max(1, _env_int("RAG_MAX_XLSX_ROWS", 5000))
     RAG_INDEX_ASYNC = _env_bool("RAG_INDEX_ASYNC", True)
+    RAG_BM25_TOKENIZER = os.getenv("RAG_BM25_TOKENIZER", "char_ngram").strip().lower()
+    RAG_FUSION_TOP_K = max(1, _env_int("RAG_FUSION_TOP_K", 10))
+    RAG_RERANK_TOP_K = max(1, _env_int("RAG_RERANK_TOP_K", 3))
+    RAG_RERANK_CANDIDATE_K = max(1, _env_int("RAG_RERANK_CANDIDATE_K", 8))
+    RAG_VECTOR_WEIGHT = float(os.getenv("RAG_VECTOR_WEIGHT", "0.4"))
+    RAG_BM25_WEIGHT = float(os.getenv("RAG_BM25_WEIGHT", "0.6"))
+    RAG_METADATA_FILTER_MIN_CHUNKS = max(0, _env_int("RAG_METADATA_FILTER_MIN_CHUNKS", 5))
 
     # Browser origins allowed to send credentialed requests.
     CORS_ORIGINS = tuple(
