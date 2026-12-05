@@ -8,6 +8,15 @@
           <small>{{ aiType === 'love' ? '情感洞察模型' : '多步推理 · 工具调用 · 代码执行' }}</small>
         </span>
       </div>
+      <div v-if="runStats" class="chat-run-stats">
+        <span><b>{{ runStats.steps }}</b> 步</span>
+        <span><b>{{ runStats.tool_calls }}</b> 工具</span>
+        <span><b>{{ totalTokens.toLocaleString('zh-CN') }}</b> token</span>
+        <span><b>{{ ((runStats.duration_ms || 0) / 1000).toFixed(1) }}</b>s</span>
+        <span v-if="runStats.planning_calls">规划 <b>{{ runStats.plan_steps }} 步</b></span>
+        <span v-if="runStats.managed_agent_calls">子 Agent <b>{{ runStats.managed_agent_calls }} 次</b></span>
+        <span v-if="runStats.parallel_batches">并行 <b>{{ runStats.parallel_batches }} 批</b></span>
+      </div>
       <div class="connection-badge" :class="connectionStatus">
         <i></i>{{ connectionStatus === 'connecting' ? '正在思考' : connectionStatus === 'error' ? '连接异常' : '已连接' }}
       </div>
@@ -75,7 +84,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, watch } from 'vue'
+import { ref, onMounted, nextTick, watch, computed } from 'vue'
 import AiAvatarFallback from './AiAvatarFallback.vue'
 import MarkdownRenderer from './MarkdownRenderer.vue'
 
@@ -84,10 +93,17 @@ const props = defineProps({
   connectionStatus: { type: String, default: 'disconnected' },
   aiType: { type: String, default: 'default' },
   engineLabel: { type: String, default: '' },
+  runStats: { type: Object, default: null },
   loading: { type: Boolean, default: false }
 })
 const emit = defineEmits(['send-message'])
 const inputMessage = ref('')
+const totalTokens = computed(() => {
+  const stats = props.runStats
+  if (!stats) return 0
+  return (stats.total_prompt_tokens ?? stats.prompt_tokens ?? 0)
+    + (stats.total_completion_tokens ?? stats.completion_tokens ?? 0)
+})
 const messagesContainer = ref(null)
 
 const sendMessage = () => {
@@ -108,7 +124,9 @@ onMounted(scrollToBottom)
 <style scoped>
 .chat-container { --accent: var(--primary); height: min(760px, calc(100vh - 168px)); min-height: 560px; display: grid; grid-template-rows: 66px minmax(0, 1fr) auto; overflow: hidden; color: var(--text); background: rgba(9,15,29,.88); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 28px 90px rgba(0,0,0,.32); }
 .chat-container.love { --accent: var(--love); }
-.chat-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; background: rgba(15,23,42,.72); border-bottom: 1px solid var(--line); }
+.chat-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 20px; background: rgba(15,23,42,.72); border-bottom: 1px solid var(--line); }
+.chat-run-stats { display: flex; align-items: center; gap: 9px; margin-left: auto; color: #66738b; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.chat-run-stats span { display: inline-flex; align-items: center; gap: 3px; }.chat-run-stats b { color: #c5d0e2; font-size: 10px; }
 .model-info { display: flex; align-items: center; gap: 11px; }
 .model-indicator { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .model-indicator i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 11px var(--accent); }
@@ -166,6 +184,7 @@ onMounted(scrollToBottom)
 @media (max-width: 700px) {
   .chat-container { height: calc(100vh - 96px); min-height: 500px; border-radius: 16px; }
   .chat-toolbar { padding: 0 14px; }.chat-messages { padding: 24px 14px; }
+  .chat-run-stats { gap: 6px; }.chat-run-stats span:nth-child(n+5) { display: none; }
   .message { max-width: 95%; }.avatar { width: 34px; height: 34px; flex-basis: 34px; }
   .chat-input-container { padding: 10px; }.input-hint { display: none; }
 }
