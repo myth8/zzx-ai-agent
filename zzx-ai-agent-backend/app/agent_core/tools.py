@@ -29,6 +29,9 @@ class ToolSpec:
     required: list[str] = field(default_factory=list)
     output_type: str = "string"
     func: Callable[..., Any] | None = None
+    # ToolCallingAgent may execute a batch concurrently only when every tool
+    # in the batch is explicitly marked safe. The default is deliberately False.
+    parallel_safe: bool = False
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Execute the underlying callable.
@@ -171,8 +174,14 @@ def tool_spec_from_langchain(tool: Any) -> ToolSpec:
     )
 
 
+PARALLEL_SAFE_TOOL_NAMES = frozenset({"get_time", "calc", "list_skills", "read_skill"})
+
+
 def build_tool_specs(langchain_tools: list[Any]) -> dict[str, ToolSpec]:
-    return {tool.name: tool_spec_from_langchain(tool) for tool in langchain_tools}
+    specs = {tool.name: tool_spec_from_langchain(tool) for tool in langchain_tools}
+    for name, spec in specs.items():
+        spec.parallel_safe = name in PARALLEL_SAFE_TOOL_NAMES
+    return specs
 
 
 FINAL_ANSWER_TOOL = ToolSpec(
