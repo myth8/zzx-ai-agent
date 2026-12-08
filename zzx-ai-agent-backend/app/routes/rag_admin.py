@@ -1,8 +1,13 @@
 """管理员 RAG 文档接口，以及文件、MySQL、索引三者的一致性编排。"""
+import hashlib
 import os
+import re
 import threading
 import uuid
-import yaml
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
 
 from flask import Blueprint, current_app, jsonify, request
 from pymysql.err import IntegrityError
@@ -10,7 +15,8 @@ from pymysql.err import IntegrityError
 from app.auth import admin_required
 from app.utils.responses import api_error
 from app.utils.rate_limit import admin_read_rate_limit, admin_write_rate_limit
-from app.utils.validation import InputValidationError, validate_markdown_mime_type
+from app.utils.validation import InputValidationError
+from app.rag_import import ParseError, parse_document, validate_import_file
 from app.rag_documents import (
     create_document,
     delete_document_record,
@@ -20,7 +26,6 @@ from app.rag_documents import (
     list_document_chunks,
     list_documents,
     mark_document_error,
-    normalize_markdown_filename,
     update_index_results,
 )
 
@@ -29,6 +34,97 @@ rag_admin_bp = Blueprint("rag_admin", __name__, url_prefix="/api/admin/rag")
 # 上传、删除和手动重建都会修改同一套文件与索引。同一进程内串行执行这些
 # 操作，避免两个请求同时重建并互相覆盖；多进程部署仍需升级为分布式锁。
 _mutation_lock = threading.Lock()
+
+# One worker serializes index rebuilds. The upload request returns immediately
+# with a job id; the frontend polls the job instead of holding a long request.
+_index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-index")
+_index_jobs: dict[str, dict] = {}
+_index_jobs_lock = threading.Lock()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _job_snapshot(job_id: str):
+    with _index_jobs_lock:
+        job = _index_jobs.get(job_id)
+        return dict(job) if job else None
+
+
+def _update_job(job_id: str, **fields):
+    with _index_jobs_lock:
+        job = _index_jobs.get(job_id)
+        if job is not None:
+            job.update(fields)
+
+
+def _run_index_job(app, job_id: str, document_id: int) -> None:
+    with app.app_context():
+        _update_job(job_id, status="running", started_at=_utc_now())
+        try:
+            with _mutation_lock:
+                # The document may have been deleted while queued.
+                if get_document(document_id) is None:
+                    _update_job(job_id, status="cancelled", finished_at=_utc_now())
+                    return
+                result = _refresh_index(force=True)
+                status = _index_status()
+            _update_job(
+                job_id,
+                status="succeeded",
+                finished_at=_utc_now(),
+                index=result,
+                index_status=status,
+            )
+        except Exception as exc:  # noqa: BLE001 - job must report failure
+            try:
+                mark_document_error(document_id, exc)
+            except Exception:
+                current_app.logger.exception("RAG async job could not mark document failed")
+            current_app.logger.exception("RAG async index job failed")
+            _update_job(
+                job_id,
+                status="failed",
+                finished_at=_utc_now(),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+
+def _submit_index_job(document_id: int) -> dict:
+    job_id = uuid.uuid4().hex
+    with _index_jobs_lock:
+        _index_jobs[job_id] = {
+            "job_id": job_id,
+            "document_id": document_id,
+            "status": "queued",
+            "created_at": _utc_now(),
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+        }
+    app = current_app._get_current_object()
+    try:
+        _index_executor.submit(_run_index_job, app, job_id, document_id)
+    except Exception as exc:
+        _update_job(job_id, status="failed", finished_at=_utc_now(), error=str(exc))
+    return _job_snapshot(job_id)
+
+
+def _generated_markdown_filename(source_filename: str) -> str:
+    stem = Path(source_filename).stem
+    safe = re.sub(r"[^\w\-.\u4e00-\u9fff ]+", "-", stem, flags=re.UNICODE).strip(" .-")
+    return f"{(safe or 'document')}.md"
+
+
+def _unique_markdown_filename(source_filename: str) -> str:
+    base = _generated_markdown_filename(source_filename)
+    candidate = base
+    index = 1
+    while document_path(candidate).exists():
+        candidate = f"{Path(base).stem}-{index}.md"
+        index += 1
+    return candidate
 
 
 def _ok(data=None, message="操作成功", status=200):
@@ -147,82 +243,84 @@ def document_chunks(document_id):
     return _ok({"document_id": document_id, "chunks": data, "count": len(data)})
 
 
+@rag_admin_bp.get("/index-jobs/<job_id>")
+@admin_required
+@admin_read_rate_limit
+def index_job(job_id):
+    job = _job_snapshot(job_id)
+    if job is None:
+        return _error("索引任务不存在", 404, "RAG_INDEX_JOB_NOT_FOUND")
+    return _ok(job)
+
+
 @rag_admin_bp.post("/documents")
 @admin_required
 @admin_write_rate_limit
 def upload_document():
     uploaded = request.files.get("file")
     if uploaded is None or not uploaded.filename:
-        return _error("请选择要上传的 Markdown 文件", 400, "RAG_FILE_REQUIRED")
-    try:
-        validate_markdown_mime_type(uploaded.mimetype)
-    except InputValidationError as exc:
-        return api_error(exc.code, exc.message, 415, exc.details)
-    try:
-        filename = normalize_markdown_filename(uploaded.filename)
-    except ValueError as exc:
-        return _error(str(exc), 400, "RAG_FILE_INVALID")
+        return _error("请选择要导入的文件", 400, "RAG_FILE_REQUIRED")
 
     max_bytes = current_app.config["RAG_MAX_FILE_SIZE_BYTES"]
     content = uploaded.stream.read(max_bytes + 1)
     if len(content) > max_bytes:
         return _error("文件大小超过限制", 413, "RAG_FILE_TOO_LARGE")
     try:
-        text_content = content.decode("utf-8")
-    except UnicodeDecodeError:
-        return _error("Markdown 文件必须使用 UTF-8 编码", 400, "RAG_FILE_ENCODING_INVALID")
-    if not content.strip():
-        return _error("不能上传空文档", 400, "RAG_FILE_EMPTY")
-    try:
-        from app.llm.rag import parse_markdown_document, split_markdown_text
-
-        _, body = parse_markdown_document(text_content)
-        chunks = split_markdown_text(text_content, filename)
+        validate_import_file(uploaded.filename, uploaded.mimetype, content)
+        parsed = parse_document(uploaded.filename, content)
     except InputValidationError as exc:
-        return api_error(exc.code, exc.message, 400, exc.details)
-    except (ValueError, yaml.YAMLError):
-        return _error(
-            "Markdown 元数据格式无效",
-            400,
-            "RAG_METADATA_INVALID",
-        )
+        status = 415 if exc.code == "RAG_FILE_MIME_INVALID" else 400
+        return api_error(exc.code, exc.message, status, exc.details)
+    except ParseError as exc:
+        status = 415 if exc.code == "RAG_FILE_TYPE_UNSUPPORTED" else 422
+        return _error(str(exc), status, exc.code)
     except Exception:
-        current_app.logger.exception("Unexpected Markdown validation failure")
-        return _error(
-            "Markdown 文档无法解析",
-            400,
-            "RAG_DOCUMENT_INVALID",
-        )
-    if not body.strip() or not chunks:
-        return _error("Markdown 文档必须包含正文", 400, "RAG_BODY_EMPTY")
+        current_app.logger.exception("RAG import parser failed")
+        return _error("文件解析失败", 422, "RAG_PARSE_FAILED")
 
-    # 下方是一个跨文件系统、MySQL、Chroma 的业务事务。它们无法共享数据库
-    # transaction，因此通过临时文件和补偿操作实现“失败后回到原状态”。
+    markdown_bytes = parsed.markdown.encode("utf-8")
+    if not markdown_bytes.strip():
+        return _error("文件没有可导入的正文", 422, "RAG_PARSE_EMPTY")
+    source_metadata = {
+        "source_type": parsed.source_type,
+        "source_filename": parsed.source_filename,
+        "source_sha256": hashlib.sha256(content).hexdigest(),
+        "source_file_size": len(content),
+        "parser_name": parsed.parser_name,
+        "parser_version": parsed.parser_version,
+    }
+
+    # Parsing and validation happen before the mutation lock. The lock only
+    # protects the file/DB/index transitions.
     with _mutation_lock:
+        filename = _unique_markdown_filename(uploaded.filename)
         path = document_path(filename)
-        if path.exists():
-            return _error("同名文档已存在", 409, "RAG_DOCUMENT_EXISTS")
-
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.uploading")
         document_id = None
         try:
-            # 先写隐藏临时文件，再原子替换为正式文件，避免其他线程读到
-            # 只写入一部分的 Markdown。
-            temporary.write_bytes(content)
+            temporary.write_bytes(markdown_bytes)
             os.replace(temporary, path)
             document_id = create_document(
                 filename,
-                content,
+                markdown_bytes,
                 request.current_user["user_id"],
+                source_metadata=source_metadata,
+                warnings=parsed.warnings,
             )
+            if current_app.config.get("RAG_INDEX_ASYNC", True):
+                job = _submit_index_job(document_id)
+                row = _serialize_document(get_document(document_id))
+                return _ok(
+                    {"document": row, "index_job": job},
+                    "文件已导入，索引正在后台构建",
+                    202,
+                )
             index_result = _refresh_index()
         except IntegrityError:
             path.unlink(missing_ok=True)
             temporary.unlink(missing_ok=True)
             return _error("同名文档已存在", 409, "RAG_DOCUMENT_EXISTS")
         except Exception as exc:
-            # 任一步失败都删除新文件和数据库记录，并按恢复后的磁盘目录重建
-            # 已初始化索引。这里采用补偿事务，而不是留下“文件已上传但不可查”。
             temporary.unlink(missing_ok=True)
             path.unlink(missing_ok=True)
             if document_id is not None:
@@ -233,7 +331,7 @@ def upload_document():
                     current_app.logger.exception("RAG upload database rollback failed")
             _restore_index_after_rollback()
             current_app.logger.exception("RAG document upload failed")
-            return _error("文档索引构建失败，上传已回滚", 500, "RAG_REBUILD_FAILED")
+            return _error("文档导入失败，上传已回滚", 500, "RAG_REBUILD_FAILED")
 
     row = _serialize_document(get_document(document_id))
     return _ok(
