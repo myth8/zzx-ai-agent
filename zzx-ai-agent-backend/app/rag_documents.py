@@ -71,7 +71,11 @@ def _decode_json_fields(row):
     if row is None:
         return None
     result = dict(row)
-    for field, default in (("document_metadata", {}), ("metadata", {})):
+    for field, default in (
+        ("document_metadata", {}),
+        ("metadata", {}),
+        ("conversion_warnings", []),
+    ):
         if field not in result:
             continue
         value = result.get(field)
@@ -204,6 +208,8 @@ def list_documents():
             cur.execute(
                 "SELECT d.id, d.filename, d.display_name, d.file_size, "
                 "d.sha256, d.chunk_count, d.document_metadata, "
+                "d.source_type, d.source_filename, d.source_sha256, d.source_file_size, "
+                "d.parser_name, d.parser_version, d.conversion_warnings, "
                 "d.status, d.last_error, "
                 "d.uploaded_by, d.created_at, d.updated_at, u.nickname AS uploader_name "
                 "FROM rag_documents d LEFT JOIN users u ON u.id=d.uploaded_by "
@@ -221,6 +227,8 @@ def get_document(document_id):
             cur.execute(
                 "SELECT d.id, d.filename, d.display_name, d.file_size, "
                 "d.sha256, d.chunk_count, d.document_metadata, "
+                "d.source_type, d.source_filename, d.source_sha256, d.source_file_size, "
+                "d.parser_name, d.parser_version, d.conversion_warnings, "
                 "d.status, d.last_error, "
                 "d.uploaded_by, d.created_at, d.updated_at, u.nickname AS uploader_name "
                 "FROM rag_documents d LEFT JOIN users u ON u.id=d.uploaded_by "
@@ -232,10 +240,11 @@ def get_document(document_id):
         conn.close()
 
 
-def create_document(filename, content, uploaded_by):
+def create_document(filename, content, uploaded_by, source_metadata=None, warnings=None):
     """写入新文档台账和切片快照；向量索引由上层接口随后刷新。"""
     from app.llm.rag import parse_markdown_document, split_markdown_text
 
+    source = source_metadata or {}
     text = content.decode("utf-8")
     document_metadata, _ = parse_markdown_document(text)
     chunks = split_markdown_text(text, filename)
@@ -246,10 +255,12 @@ def create_document(filename, content, uploaded_by):
             cur.execute(
                 "INSERT INTO rag_documents "
                 "(filename, display_name, file_size, sha256, chunk_count, "
-                "document_metadata, status, uploaded_by) "
+                "document_metadata, source_type, source_filename, source_sha256, "
+                "source_file_size, parser_name, parser_version, conversion_warnings, "
+                "status, uploaded_by) "
                 # 此时只完成原文件/关系数据，Chroma 尚未重建，所以先标记
                 # indexing；索引刷新成功后由 update_index_results 改为 ready。
-                "VALUES (%s, %s, %s, %s, %s, %s, 'indexing', %s)",
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'indexing', %s)",
                 (
                     filename,
                     str(display_name)[:255],
@@ -257,6 +268,13 @@ def create_document(filename, content, uploaded_by):
                     content_sha256(content),
                     len(chunks),
                     json.dumps(document_metadata, ensure_ascii=False),
+                    source.get("source_type") or "markdown",
+                    source.get("source_filename") or filename,
+                    source.get("source_sha256"),
+                    int(source.get("source_file_size") or 0),
+                    source.get("parser_name"),
+                    source.get("parser_version"),
+                    json.dumps(warnings or [], ensure_ascii=False),
                     uploaded_by,
                 ),
             )
