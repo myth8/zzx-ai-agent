@@ -118,7 +118,10 @@ class RagFilenameTest(unittest.TestCase):
         engine = RAGEngine.__new__(RAGEngine)
         engine._reranker = None
 
-        with patch.object(engine, "_get_reranker", return_value=None):
+        with (
+            patch("app.llm.rag.METADATA_FILTER_MIN_CHUNKS", 1),
+            patch.object(engine, "_get_reranker", return_value=None),
+        ):
             result = engine._query_with_state(
                 "异地恋中的异地沟通怎么安排？",
                 3,
@@ -137,6 +140,50 @@ class RagFilenameTest(unittest.TestCase):
         full_bm25_retriever.invoke.assert_not_called()
         self.assertIn("只属于异地恋的内容", result)
         self.assertNotIn("不应进入结果的内容", result)
+
+    def test_chinese_bm25_tokenizer_uses_character_ngrams(self):
+        from app.llm.rag import _tokenize_for_bm25
+
+        tokens = _tokenize_for_bm25("异地恋沟通")
+        self.assertIn("异地", tokens)
+        self.assertIn("沟通", tokens)
+        self.assertGreater(len(tokens), 1)
+
+    def test_metadata_filter_falls_back_when_candidates_are_too_few(self):
+        from app.llm.rag import RAGEngine, split_markdown_text
+
+        matched_docs = split_markdown_text(
+            "# 异地恋\n\n## 沟通\n\n只属于异地恋的内容。",
+            "long-distance.md",
+        )
+        other_docs = split_markdown_text(
+            "# 已婚\n\n## 家庭\n\n完整检索应能看到的内容。",
+            "married.md",
+        )
+        vector_store = MagicMock()
+        vector_store.similarity_search.return_value = matched_docs
+        full_vector_retriever = MagicMock()
+        full_vector_retriever.invoke.return_value = matched_docs + other_docs
+        full_bm25_retriever = MagicMock()
+        full_bm25_retriever.invoke.return_value = matched_docs + other_docs
+        engine = RAGEngine.__new__(RAGEngine)
+
+        with (
+            patch("app.llm.rag.METADATA_FILTER_MIN_CHUNKS", 5),
+            patch.object(engine, "_get_reranker", return_value=None),
+        ):
+            result = engine._retrieve_with_state(
+                "异地恋沟通",
+                3,
+                tuple(matched_docs + other_docs),
+                vector_store,
+                full_vector_retriever,
+                full_bm25_retriever,
+            )
+
+        full_vector_retriever.invoke.assert_called_once()
+        full_bm25_retriever.invoke.assert_called_once()
+        self.assertTrue(result["reranked"])
 
     def test_reranker_is_initialized_once_for_concurrent_queries(self):
         from app.llm.rag import RAGEngine
@@ -198,6 +245,7 @@ class RagAdminRouteTest(unittest.TestCase):
             RAG_DOCUMENTS_DIR=self.temp_dir.name,
             RAG_CHROMA_DIR=str(Path(self.temp_dir.name) / "chroma"),
             RAG_MAX_FILE_SIZE_BYTES=1024 * 1024,
+            RAG_INDEX_ASYNC=False,
         )
         init_extensions(self.app)
         self.app.register_blueprint(rag_admin_bp)
@@ -368,6 +416,28 @@ class RagAdminRouteTest(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertTrue((Path(self.temp_dir.name) / "guide.md").is_file())
         rebuild.assert_called_once()
+
+    def test_admin_upload_async_returns_job_without_waiting_for_rebuild(self):
+        self.app.config["RAG_INDEX_ASYNC"] = True
+        with (
+            patch("app.auth.get_user_by_id", return_value=self.admin),
+            patch("app.routes.rag_admin.create_document", return_value=21),
+            patch("app.routes.rag_admin.get_document", return_value=self.document_row("async.md")),
+            patch("app.routes.rag_admin._index_executor.submit") as submit,
+            patch("app.routes.rag_admin._refresh_index") as rebuild,
+        ):
+            response = self.client.post(
+                "/api/admin/rag/documents",
+                headers=self.headers(),
+                data={"file": (io.BytesIO(b"# Async\n\nBody"), "async.md")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(response.status_code, 202)
+        payload = response.get_json()["data"]
+        self.assertIn("index_job", payload)
+        self.assertEqual(payload["index_job"]["status"], "queued")
+        submit.assert_called_once()
+        rebuild.assert_not_called()
 
     def test_admin_upload_rejects_non_markdown_file(self):
         with patch("app.auth.get_user_by_id", return_value=self.admin):
