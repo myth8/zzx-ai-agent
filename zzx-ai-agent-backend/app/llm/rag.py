@@ -12,6 +12,7 @@ collection，最后一个旧查询结束后才删除旧 collection，避免重�
 
 import os
 import threading
+import time
 import uuid
 import hashlib
 import json
@@ -48,14 +49,46 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__
 DOCUMENTS_DIR = os.path.join(BACKEND_DIR, "documents")   # Markdown 文档存放目录
 CHROMA_DIR = os.path.join(BACKEND_DIR, "chroma_db")      # Chroma 向量库持久化目录
 
-VECTOR_TOP_K = 10      # 向量检索召回数量
-BM25_TOP_K = 10        # BM25 召回数量
-FUSION_TOP_K = 5       # 融合后候选数量
-RERANK_TOP_K = 3       # 最终重排序后返回数量
+VECTOR_TOP_K = int(os.getenv("RAG_VECTOR_TOP_K", "10"))
+BM25_TOP_K = int(os.getenv("RAG_BM25_TOP_K", "10"))
+FUSION_TOP_K = int(os.getenv("RAG_FUSION_TOP_K", "10"))
+RERANK_TOP_K = int(os.getenv("RAG_RERANK_TOP_K", "3"))
+BM25_TOKENIZER = os.getenv("RAG_BM25_TOKENIZER", "char_ngram").strip().lower()
+RRF_VECTOR_WEIGHT = float(os.getenv("RAG_VECTOR_WEIGHT", "0.4"))
+RRF_BM25_WEIGHT = float(os.getenv("RAG_BM25_WEIGHT", "0.6"))
+RERANK_CANDIDATE_K = int(os.getenv("RAG_RERANK_CANDIDATE_K", "8"))
+METADATA_FILTER_MIN_CHUNKS = int(os.getenv("RAG_METADATA_FILTER_MIN_CHUNKS", "5"))
 # 索引结构版本描述“切片和向量 ID 的生成规则”，不是文档内容版本。
 # 修改切片规则、chunk_id 规则或必须重建的元数据结构时需要递增该值，
 # 让旧 manifest 自动失效，避免用新代码读取语义不兼容的旧索引。
 RAG_INDEX_SCHEMA_VERSION = 2
+
+def _tokenize_for_bm25(text: str) -> list[str]:
+    """Tokenize Chinese/Latin text for BM25.
+
+    Chinese has no whitespace boundaries; the old ``str.split()`` turned a
+    whole paragraph into one token. Character bigrams are dependency-free and
+    work for both Chinese and mixed Chinese/English content.
+    """
+    text = str(text or "").lower()
+    if BM25_TOKENIZER == "whitespace":
+        return text.split()
+    if BM25_TOKENIZER == "jieba":
+        try:
+            import jieba
+        except ImportError:
+            # Keep retrieval usable if an optional dependency is missing.
+            pass
+        else:
+            return [token.strip() for token in jieba.cut(text) if token.strip()]
+    tokens = re.findall(r"[a-z0-9_]+", text)
+    for run in re.findall(r"[\u4e00-\u9fff]+", text):
+        if len(run) == 1:
+            tokens.append(run)
+        else:
+            tokens.extend(run[i:i + 2] for i in range(len(run) - 1))
+    return tokens or [text]
+
 
 _METADATA_FILTER_FIELDS = ("title", "topics", "topic")
 _METADATA_FILTER_MIN_TERM_LENGTH = 2
@@ -471,8 +504,11 @@ class RAGEngine:
     def _build_keyword_index(docs):
         if not docs:
             return None, None
-        bm25 = BM25Okapi([doc.page_content.split() for doc in docs])
-        retriever = BM25Retriever.from_documents(docs)
+        bm25 = BM25Okapi([_tokenize_for_bm25(doc.page_content) for doc in docs])
+        retriever = BM25Retriever.from_documents(
+            docs,
+            preprocess_func=_tokenize_for_bm25,
+        )
         retriever.k = BM25_TOP_K
         return bm25, retriever
 
@@ -676,13 +712,157 @@ class RAGEngine:
 
     @staticmethod
     def _compute_weights(query: str) -> Tuple[float, float]:
-        """
-        根据查询长度动态调整向量检索和 BM25 的权重。
-        短查询更依赖 BM25（关键词），长查询更依赖向量（语义）。
-        """
-        if len(query) < 20:
-            return 0.4, 0.6   # (向量权重, BM25权重)
-        return 0.7, 0.3
+        """Return the configured RRF weights for vector and BM25."""
+        return RRF_VECTOR_WEIGHT, RRF_BM25_WEIGHT
+
+    @staticmethod
+    def _hit(doc, rank: int, score: float | None = None) -> dict:
+        return {
+            "chunk_id": doc.metadata.get("chunk_id"),
+            "source": doc.metadata.get("source"),
+            "section_title": doc.metadata.get("section_title"),
+            "char_count": len(doc.page_content),
+            "content": doc.page_content,
+            "rank": rank,
+            "score": score,
+        }
+
+    def retrieve(
+        self,
+        query_text: str,
+        top_k: int = RERANK_TOP_K,
+        *,
+        use_reranker: bool = True,
+    ) -> dict:
+        """Structured retrieval for evaluation; query() output stays unchanged."""
+        with self._state_lock:
+            self._active_queries += 1
+            docs = tuple(self._docs)
+            vector_store = self._vector_store
+            vector_retriever = self._vector_retriever
+            bm25_retriever = self._bm25_retriever
+        try:
+            return self._retrieve_with_state(
+                query_text,
+                top_k,
+                docs,
+                vector_store,
+                vector_retriever,
+                bm25_retriever,
+                use_reranker=use_reranker,
+            )
+        finally:
+            self._release_query()
+
+    def warmup(self) -> bool:
+        """Load and run the reranker once so first-query latency is stable."""
+        try:
+            reranker = self._get_reranker()
+            if reranker is None:
+                return False
+            reranker.predict([["预热查询", "知识库预热文本"]])
+            return True
+        except Exception:
+            # Ranking still works without the optional Cross-Encoder.
+            return False
+
+    def _retrieve_with_state(
+        self,
+        query_text,
+        top_k,
+        docs,
+        vector_store,
+        vector_retriever,
+        bm25_retriever,
+        *,
+        use_reranker=True,
+    ) -> dict:
+        started = time.perf_counter()
+        if vector_store is None or vector_retriever is None or bm25_retriever is None:
+            return {"query": query_text, "vector": [], "bm25": [], "fused": [], "reranked": [], "metadata_filter": [], "timings_ms": {}}
+        filtered_docs, metadata_matches = select_metadata_filtered_documents(query_text, docs)
+        if filtered_docs and len(filtered_docs) < METADATA_FILTER_MIN_CHUNKS:
+            # A hard filter that leaves only a handful of chunks is too risky:
+            # a broad or cross-document question would never see other sources.
+            filtered_docs = []
+            metadata_matches = {}
+        if filtered_docs:
+            matched_sources = sorted(metadata_matches)
+            chroma_filter = (
+                {"source": matched_sources[0]}
+                if len(matched_sources) == 1
+                else {"source": {"$in": matched_sources}}
+            )
+            _, active_bm25_retriever = self._build_keyword_index(filtered_docs)
+        else:
+            matched_sources = []
+            chroma_filter = None
+            active_bm25_retriever = bm25_retriever
+
+        t = time.perf_counter()
+        if chroma_filter is not None:
+            vector_docs = vector_store.similarity_search(
+                query_text,
+                k=min(VECTOR_TOP_K, len(filtered_docs)),
+                filter=chroma_filter,
+            )
+        else:
+            vector_docs = vector_retriever.invoke(query_text)
+        vector_ms = int((time.perf_counter() - t) * 1000)
+
+        t = time.perf_counter()
+        bm25_docs = active_bm25_retriever.invoke(query_text)
+        bm25_ms = int((time.perf_counter() - t) * 1000)
+
+        t = time.perf_counter()
+        w_vec, w_bm25 = self._compute_weights(query_text)
+        k_const = 60
+        score_map: Dict[str, float] = {}
+        doc_map: Dict[str, object] = {}
+        for rank, doc in enumerate(vector_docs):
+            key = doc.metadata.get("chunk_id") or doc.page_content[:200]
+            score_map[key] = score_map.get(key, 0.0) + w_vec / (k_const + rank + 1)
+            doc_map[key] = doc
+        for rank, doc in enumerate(bm25_docs):
+            key = doc.metadata.get("chunk_id") or doc.page_content[:200]
+            if key not in doc_map:
+                doc_map[key] = doc
+            score_map[key] = score_map.get(key, 0.0) + w_bm25 / (k_const + rank + 1)
+        fused_keys = sorted(score_map, key=score_map.get, reverse=True)[:FUSION_TOP_K]
+        fused_docs = [doc_map[key] for key in fused_keys if key in doc_map]
+        fusion_ms = int((time.perf_counter() - t) * 1000)
+
+        t = time.perf_counter()
+        reranked = []
+        if use_reranker and fused_docs:
+            reranker = self._get_reranker()
+            if reranker is not None:
+                candidates = fused_docs[:RERANK_CANDIDATE_K]
+                scores = reranker.predict([[query_text, doc.page_content] for doc in candidates])
+                ordered = sorted(zip(candidates, scores), key=lambda item: -float(item[1]))
+                reranked = [self._hit(doc, i, float(score)) for i, (doc, score) in enumerate(ordered[:top_k], 1)]
+        if not reranked:
+            reranked = [
+                self._hit(doc, i, float(score_map.get(doc.metadata.get("chunk_id") or doc.page_content[:200], 0.0)))
+                for i, doc in enumerate(fused_docs[:top_k], 1)
+            ]
+        rerank_ms = int((time.perf_counter() - t) * 1000)
+
+        return {
+            "query": query_text,
+            "vector": [self._hit(doc, i) for i, doc in enumerate(vector_docs, 1)],
+            "bm25": [self._hit(doc, i) for i, doc in enumerate(bm25_docs, 1)],
+            "fused": [self._hit(doc, i, score_map.get(doc.metadata.get("chunk_id") or doc.page_content[:200])) for i, doc in enumerate(fused_docs, 1)],
+            "reranked": reranked,
+            "metadata_filter": matched_sources,
+            "timings_ms": {
+                "vector": vector_ms,
+                "bm25": bm25_ms,
+                "fusion": fusion_ms,
+                "rerank": rerank_ms,
+                "total": int((time.perf_counter() - started) * 1000),
+            },
+        }
 
     def query(self, query_text: str, top_k: int = RERANK_TOP_K) -> str:
         """
@@ -717,118 +897,28 @@ class RAGEngine:
         vector_retriever,
         bm25_retriever,
     ):
-        if vector_store is None or vector_retriever is None or bm25_retriever is None:
-            return "知识库当前没有可检索的文档。"
-
-        print(f"\n收到 RAG 查询，字符数: {len(query_text)}")
-
-        # ---------- 0. title/topics 轻量元数据预过滤 ----------
-        filtered_docs, metadata_matches = select_metadata_filtered_documents(
+        result = self._retrieve_with_state(
             query_text,
+            top_k,
             docs,
+            vector_store,
+            vector_retriever,
+            bm25_retriever,
         )
-        if filtered_docs:
-            matched_sources = sorted(metadata_matches)
-            chroma_filter = (
-                {"source": matched_sources[0]}
-                if len(matched_sources) == 1
-                else {"source": {"$in": matched_sources}}
-            )
-            # Chroma 使用 source filter；BM25 没有动态 where 条件，因此直接在
-            # 完全相同的候选切片上创建轻量索引，保证两路召回范围一致。
-            _, active_bm25_retriever = self._build_keyword_index(filtered_docs)
-            print(
-                "\n[元数据预过滤] "
-                f"title/topics 命中 {len(matched_sources)} 份文档、"
-                f"{len(filtered_docs)} 个切片: {', '.join(matched_sources)}"
-            )
-        else:
-            # 没有高置信度元数据命中时不做硬过滤，两路同时回退全库。
-            chroma_filter = None
-            active_bm25_retriever = bm25_retriever
-            print("\n[元数据预过滤] title/topics 未命中，使用全库检索")
-
-        # ---------- 1. 向量检索 ----------
-        print("\n[召回-1] 向量检索 (Chroma)...")
-        if chroma_filter is not None:
-            vector_docs = vector_store.similarity_search(
-                query_text,
-                k=min(VECTOR_TOP_K, len(filtered_docs)),
-                filter=chroma_filter,
-            )
-        else:
-            vector_docs = vector_retriever.invoke(query_text)
-        print(f"   ✅ 召回 {len(vector_docs)} 个文档")
-        if vector_docs:
-            print(f"   最高分片段预览: {vector_docs[0].page_content[:60]}...")
-
-        # ---------- 2. BM25 检索 ----------
-        print("\n[召回-2] BM25 关键词检索...")
-        bm25_docs = active_bm25_retriever.invoke(query_text)
-        print(f"   ✅ 召回 {len(bm25_docs)} 个文档")
-        if bm25_docs:
-            print(f"   最高分片段预览: {bm25_docs[0].page_content[:60]}...")
-
-        # ---------- 3. 动态权重融合 (加权 RRF) ----------
-        w_vec, w_bm25 = self._compute_weights(query_text)
-        print(f"\n[融合] 权重分配: 向量={w_vec:.1f}, BM25={w_bm25:.1f}")
-
-        # RRF 使用名次而不是两种模型不可直接比较的原始分数。k_const 越大，
-        # 前几名之间的分差越平缓；两路都命中的切片会累加两份贡献。
-        k_const = 60
-        score_map: Dict[str, float] = {}
-        text_map: Dict[str, str] = {}
-
-        # 添加向量检索结果
-        for rank, doc in enumerate(vector_docs):
-            key = doc.page_content[:200]   # 用前200字符作为去重键
-            score_map[key] = score_map.get(key, 0.0) + w_vec / (k_const + rank + 1)
-            text_map[key] = doc.page_content
-
-        # 添加 BM25 检索结果
-        for rank, doc in enumerate(bm25_docs):
-            key = doc.page_content[:200]
-            if key not in score_map:
-                text_map[key] = doc.page_content
-            score_map[key] = score_map.get(key, 0.0) + w_bm25 / (k_const + rank + 1)
-
-        # 按分数排序，取前 FUSION_TOP_K 个
-        fused_keys = sorted(score_map, key=score_map.get, reverse=True)[:FUSION_TOP_K]
-        candidates = [text_map[k] for k in fused_keys if k in text_map]
-
-        print(f"   融合后候选数: {len(candidates)} (取 top-{FUSION_TOP_K})")
-        if candidates:
-            print(f"   融合排序第1名片段预览: {candidates[0][:60]}...")
-
-        if not candidates:
-            print("   ⚠️ 未找到任何相关结果")
+        if not result.get("reranked"):
             return "未找到相关信息。"
 
-        # ---------- 4. Cross-Encoder 重排序 ----------
-        # 双路召回解决“尽量不要漏”，Cross-Encoder 读取 query 与完整候选正文，
-        # 负责在较小候选集中提高最终排序精度。
-        reranker = self._get_reranker()
-        if reranker is not None:
-            print("\n[重排序] 使用 Cross-Encoder 重新计算相关性...")
-            pairs = [[query_text, c] for c in candidates]
-            scores = reranker.predict(pairs)
-            ranked = sorted(zip(candidates, scores), key=lambda x: -x[1])
-            print("   ✅ 重排序完成")
-            # 打印重排序后的得分情况（前 top_k）
-            for i, (txt, score) in enumerate(ranked[:top_k], 1):
-                print(f"      第{i}名 得分={score:.4f} 预览: {txt[:40]}...")
-        else:
-            print("\n[重排序] 未加载重排序模型，使用融合顺序作为最终顺序")
-            ranked = [(c, 1.0 - i * 0.05) for i, c in enumerate(candidates)]
-
-        # ---------- 5. 格式化输出 ----------
+        print(
+            f"\n[融合] 权重分配: 向量={RRF_VECTOR_WEIGHT:.1f}, "
+            f"BM25={RRF_BM25_WEIGHT:.1f}，候选={len(result.get('fused', []))}"
+        )
         parts = []
-        for i, (txt, score) in enumerate(ranked[:top_k], 1):
-            parts.append(f"[参考 {i}]（相关度: {score:.3f}）\n{txt}")
-
-        final_output = "\n\n".join(parts)
-        print("\n✅ 查询完成，返回结果\n")
-        return final_output
+        for item in result["reranked"]:
+            parts.append(
+                f"[参考 {item['rank']}]（相关度: {item.get('score', 0):.3f}）\n"
+                f"{item['content']}"
+            )
+        return "\n\n".join(parts)
 
 
 # ==============================

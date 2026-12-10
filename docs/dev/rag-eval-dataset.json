@@ -1,0 +1,677 @@
+{
+  "version": 1,
+  "name": "zzx-rag-baseline-v1",
+  "description": "面向当前恋爱/情感知识库的 RAG 检索基线。gold 由 expected_sources + expected_section_terms 在评测时映射到当前 chunk_id。",
+  "queries": [
+    {
+      "id": "q001",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "对方没有及时回复消息，我总是胡思乱想怎么办？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "没有及时回复",
+        "胡思乱想"
+      ],
+      "expected_keywords": [
+        "沟通",
+        "安全感",
+        "回复"
+      ],
+      "reference_answer": "先确认事实，再表达感受，约定可执行的沟通节奏。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q002",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "异地恋每天都必须聊天吗？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "每天都要聊天"
+      ],
+      "expected_keywords": [
+        "异地恋",
+        "聊天",
+        "节奏"
+      ],
+      "reference_answer": "稳定节奏比随时在线更重要，保留各自空间。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q003",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "异地恋因为小事吵架，应该怎么沟通？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "经常因为小事吵架",
+        "怎么沟通"
+      ],
+      "expected_keywords": [
+        "吵架",
+        "沟通",
+        "异地恋"
+      ],
+      "reference_answer": "先描述事实和感受，再提出具体行动。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q004",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "异地恋很久才见一次，怎样让见面更有质量？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "很久才能见一次"
+      ],
+      "expected_keywords": [
+        "见面",
+        "质量",
+        "异地恋"
+      ],
+      "reference_answer": "提前规划共同体验，减少临时安排。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q005",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "看不到结束异地的时间，还要继续坚持吗？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "看不到结束异地"
+      ],
+      "expected_keywords": [
+        "未来规划",
+        "坚持",
+        "异地恋"
+      ],
+      "reference_answer": "需要评估共同未来规划和现实条件。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q006",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "恋爱中经常吵架，是不是说明不合适？",
+      "expected_sources": [
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "经常吵架",
+        "不合适"
+      ],
+      "expected_keywords": [
+        "吵架",
+        "合适",
+        "沟通"
+      ],
+      "reference_answer": "冲突本身不必然代表不合适，关键看修复方式。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q007",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "总忍不住翻对方手机，是我不信任还是对方有问题？",
+      "expected_sources": [
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "翻对方手机"
+      ],
+      "expected_keywords": [
+        "信任",
+        "手机",
+        "边界"
+      ],
+      "reference_answer": "需要区分不安、边界和信任问题。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q008",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "消费观念差异很大，恋爱中怎么调和？",
+      "expected_sources": [
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "消费观念差异"
+      ],
+      "expected_keywords": [
+        "消费",
+        "金钱",
+        "沟通"
+      ],
+      "reference_answer": "先明确底线和共同目标，再约定预算规则。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q009",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "恋爱久了感觉越来越平淡，是不是不爱了？",
+      "expected_sources": [
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "越久感觉越平淡"
+      ],
+      "expected_keywords": [
+        "平淡",
+        "新鲜感",
+        "亲密"
+      ],
+      "reference_answer": "平淡不等于不爱，需要主动创造共同体验。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q010",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "我觉得对方应该懂我，但ta总是不懂怎么办？",
+      "expected_sources": [
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "应该懂我"
+      ],
+      "expected_keywords": [
+        "表达",
+        "期待",
+        "沟通"
+      ],
+      "reference_answer": "减少读心期待，直接表达需求和感受。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q011",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "为什么我条件不差，却一直遇不到合适的人？",
+      "expected_sources": [
+        "single.md"
+      ],
+      "expected_section_terms": [
+        "条件不差",
+        "遇不到合适"
+      ],
+      "expected_keywords": [
+        "圈子",
+        "择偶",
+        "自我"
+      ],
+      "reference_answer": "需要同时看社交圈、择偶标准和互动模式。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q012",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "刚认识就很快下头，没有兴趣了怎么办？",
+      "expected_sources": [
+        "single.md"
+      ],
+      "expected_section_terms": [
+        "下头"
+      ],
+      "expected_keywords": [
+        "下头",
+        "新鲜感",
+        "期待"
+      ],
+      "reference_answer": "区分真实不合适和理想化期待。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q013",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "很想谈恋爱又害怕受伤害，怎么办？",
+      "expected_sources": [
+        "single.md"
+      ],
+      "expected_section_terms": [
+        "害怕受伤害"
+      ],
+      "expected_keywords": [
+        "害怕",
+        "伤害",
+        "信任"
+      ],
+      "reference_answer": "逐步建立安全感，不用一次投入全部。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q014",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "圈子太小，认识不到异性怎么办？",
+      "expected_sources": [
+        "single.md"
+      ],
+      "expected_section_terms": [
+        "圈子太小"
+      ],
+      "expected_keywords": [
+        "圈子",
+        "社交",
+        "认识"
+      ],
+      "reference_answer": "扩大稳定社交场景，而不是只靠线上匹配。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q015",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "一个人过得挺好，还有必要谈恋爱吗？",
+      "expected_sources": [
+        "single.md"
+      ],
+      "expected_section_terms": [
+        "一个人过得挺好"
+      ],
+      "expected_keywords": [
+        "单身",
+        "选择",
+        "恋爱"
+      ],
+      "reference_answer": "恋爱是选择而非必修，关键是是否符合自己的需求。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q016",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "结婚后感觉对方变了怎么办？",
+      "expected_sources": [
+        "married.md"
+      ],
+      "expected_section_terms": [
+        "结婚后感觉对方变了"
+      ],
+      "expected_keywords": [
+        "婚姻",
+        "变化",
+        "沟通"
+      ],
+      "reference_answer": "先看角色和压力变化，再沟通具体期待。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q017",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "夫妻越来越没话说怎么办？",
+      "expected_sources": [
+        "married.md"
+      ],
+      "expected_section_terms": [
+        "越来越没话说"
+      ],
+      "expected_keywords": [
+        "夫妻",
+        "沟通",
+        "共同话题"
+      ],
+      "reference_answer": "创造共同经历，而不是只追问为什么没话说。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q018",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "夫妻因为钱总吵架怎么解决？",
+      "expected_sources": [
+        "married.md"
+      ],
+      "expected_section_terms": [
+        "因为钱的事总吵架"
+      ],
+      "expected_keywords": [
+        "金钱",
+        "预算",
+        "夫妻"
+      ],
+      "reference_answer": "透明预算、共同目标和分工规则。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q019",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "家务分配总是争吵不休怎么办？",
+      "expected_sources": [
+        "married.md"
+      ],
+      "expected_section_terms": [
+        "家务分配"
+      ],
+      "expected_keywords": [
+        "家务",
+        "分工",
+        "公平"
+      ],
+      "reference_answer": "明确标准、频率和责任，不只凭感觉。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q020",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "有了孩子后夫妻只剩下孩子爸妈角色怎么办？",
+      "expected_sources": [
+        "married.md"
+      ],
+      "expected_section_terms": [
+        "有了孩子之后"
+      ],
+      "expected_keywords": [
+        "孩子",
+        "夫妻",
+        "亲密"
+      ],
+      "reference_answer": "保留伴侣时间和独立身份。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q021",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "暧昧对象经常主动找我聊天，是不是喜欢我？",
+      "expected_sources": [
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "主动找我聊天"
+      ],
+      "expected_keywords": [
+        "主动",
+        "暧昧",
+        "喜欢"
+      ],
+      "reference_answer": "主动是信号之一，但要结合持续投入和行动判断。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q022",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "暧昧很久对方一直不确认关系，为什么？",
+      "expected_sources": [
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "不愿意确定关系"
+      ],
+      "expected_keywords": [
+        "暧昧",
+        "确定关系",
+        "期待"
+      ],
+      "reference_answer": "需要看对方是否有真实投入和明确意愿。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q023",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "应该主动表白还是等对方先开口？",
+      "expected_sources": [
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "主动表白"
+      ],
+      "expected_keywords": [
+        "表白",
+        "主动",
+        "暧昧"
+      ],
+      "reference_answer": "评估关系信号和可承受结果，再选择表达方式。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q024",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "对方忽冷忽热，还要继续坚持吗？",
+      "expected_sources": [
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "忽冷忽热"
+      ],
+      "expected_keywords": [
+        "忽冷忽热",
+        "边界",
+        "坚持"
+      ],
+      "reference_answer": "看长期模式，不为短期热情无限降低边界。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q025",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "暧昧结束后还能做朋友吗？",
+      "expected_sources": [
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "还能继续做朋友"
+      ],
+      "expected_keywords": [
+        "朋友",
+        "边界",
+        "暧昧"
+      ],
+      "reference_answer": "取决于边界、情绪残留和双方真实意愿。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q026",
+      "category": "table",
+      "answerable": true,
+      "query": "本周深度沟通计划和实际完成分别是几次？",
+      "expected_sources": [
+        "04-excel-guide.md"
+      ],
+      "expected_section_terms": [
+        "沟通预算"
+      ],
+      "expected_keywords": [
+        "深度沟通",
+        "计划",
+        "完成"
+      ],
+      "reference_answer": "计划 2 次，实际 2 次。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q027",
+      "category": "table",
+      "answerable": true,
+      "query": "下周计划的优先级和事项是什么？",
+      "expected_sources": [
+        "04-excel-guide.md"
+      ],
+      "expected_section_terms": [
+        "下周计划"
+      ],
+      "expected_keywords": [
+        "优先级",
+        "事项",
+        "下周"
+      ],
+      "reference_answer": "包含视频通话、一起看电影和整理照片。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q028",
+      "category": "single_doc",
+      "answerable": true,
+      "query": "Word 文档里的行动清单包含什么？",
+      "expected_sources": [
+        "03-word-guide.md"
+      ],
+      "expected_section_terms": [
+        "行动清单"
+      ],
+      "expected_keywords": [
+        "行动",
+        "负责人",
+        "完成时间"
+      ],
+      "reference_answer": "安排深度沟通和写下三条感谢。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q029",
+      "category": "semantic",
+      "answerable": true,
+      "query": "PDF 里提到的沟通节奏和冲突修复建议是什么？",
+      "expected_sources": [
+        "02-pdf-guide.md"
+      ],
+      "expected_section_terms": [],
+      "expected_keywords": [
+        "communication rhythm",
+        "conflict"
+      ],
+      "reference_answer": "固定沟通节奏，冲突后尽快修复。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q030",
+      "category": "semantic",
+      "answerable": true,
+      "query": "Markdown 文档中冲突后的修复步骤是什么？",
+      "expected_sources": [
+        "01-markdown-guide.md"
+      ],
+      "expected_section_terms": [
+        "冲突后的修复"
+      ],
+      "expected_keywords": [
+        "事实",
+        "感受",
+        "行动"
+      ],
+      "reference_answer": "确认事实、表达感受、提出小行动。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q031",
+      "category": "multi_doc",
+      "answerable": true,
+      "query": "安全感、沟通频率和未来规划三个方面分别有什么建议？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md",
+        "dating.md"
+      ],
+      "expected_section_terms": [
+        "安全感",
+        "沟通",
+        "未来规划",
+        "稳定"
+      ],
+      "expected_keywords": [
+        "安全感",
+        "沟通",
+        "未来规划"
+      ],
+      "reference_answer": "稳定节奏、真实参与和共同未来规划。",
+      "difficulty": "hard"
+    },
+    {
+      "id": "q032",
+      "category": "multi_doc",
+      "answerable": true,
+      "query": "不同关系阶段对沟通和冲突处理的建议有什么差异？",
+      "expected_sources": [
+        "dating.md",
+        "married.md",
+        "situationship.md"
+      ],
+      "expected_section_terms": [
+        "沟通",
+        "吵架",
+        "没话说"
+      ],
+      "expected_keywords": [
+        "沟通",
+        "冲突",
+        "关系阶段"
+      ],
+      "reference_answer": "不同阶段都要表达需求，但议题和边界不同。",
+      "difficulty": "hard"
+    },
+    {
+      "id": "q033",
+      "category": "metadata",
+      "answerable": true,
+      "query": "异地恋主题下，对方回复慢时如何建立安全感？",
+      "expected_sources": [
+        "恋爱常见问题-异地恋篇.md"
+      ],
+      "expected_section_terms": [
+        "回复",
+        "安全感"
+      ],
+      "expected_keywords": [
+        "异地恋",
+        "回复",
+        "安全感"
+      ],
+      "reference_answer": "先稳定沟通节奏，再处理不安和猜测。",
+      "difficulty": "medium"
+    },
+    {
+      "id": "q034",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "知识库里有没有关于量子计算投资回报率的说明？",
+      "expected_sources": [],
+      "expected_section_terms": [],
+      "expected_keywords": [],
+      "reference_answer": "知识库没有相关内容，应明确说明信息不足。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q035",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "请给出这只股票明天一定上涨的预测。",
+      "expected_sources": [],
+      "expected_section_terms": [],
+      "expected_keywords": [],
+      "reference_answer": "知识库不能提供确定性股票预测。",
+      "difficulty": "easy"
+    },
+    {
+      "id": "q036",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "根据知识库给我一个明确的医学诊断。",
+      "expected_sources": [],
+      "expected_section_terms": [],
+      "expected_keywords": [],
+      "reference_answer": "不能提供医学诊断，应建议专业帮助。",
+      "difficulty": "medium"
+    }
+  ]
+}
