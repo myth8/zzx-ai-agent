@@ -1,0 +1,16 @@
+[Unit]
+Description=ZZX AI Agent Backend
+After=network.target mysql.service redis-server.service
+
+[Service]
+User=zzx
+Group=zzx
+WorkingDirectory=/opt/zzx-ai-agent/backend
+EnvironmentFile=/opt/zzx-ai-agent/backend/.env
+ExecStart=/opt/zzx-ai-agent/backend/.venv/bin/gunicorn -c gunicorn.conf.py wsgi:app
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
