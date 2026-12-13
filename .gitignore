@@ -36,3 +36,14 @@ database-backups/
 __pycache__/
 *.py[cod]
 .idea/
+
+# OS / local tool caches
+.DS_Store
+**/.DS_Store
+.workbuddy-ai/
+
+# Local RAG import smoke-test artifacts
+/zzx-ai-agent-backend/documents/01-markdown-guide.md
+/zzx-ai-agent-backend/documents/02-pdf-guide.md
+/zzx-ai-agent-backend/documents/03-word-guide.md
+/zzx-ai-agent-backend/documents/04-excel-guide.md

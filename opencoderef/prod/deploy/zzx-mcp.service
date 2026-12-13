@@ -1,0 +1,15 @@
+[Unit]
+Description=ZZX MCP Server
+After=network.target
+
+[Service]
+User=zzx
+Group=zzx
+WorkingDirectory=/opt/zzx-ai-agent/mcp
+EnvironmentFile=/opt/zzx-ai-agent/mcp/.env
+ExecStart=/opt/zzx-ai-agent/mcp/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
